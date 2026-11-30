@@ -100,6 +100,7 @@ jobs:
            -Dcheckstyle.skip=true
            -Dneo4j.version=${{ matrix.neo4j }}
            -Djava-build.version=17
+           ${{ matrix.java == '17' && '-pl !quarkus-smoke-tests' || '' }}
            -f neo4j-jdbc-it
            clean verify
 
