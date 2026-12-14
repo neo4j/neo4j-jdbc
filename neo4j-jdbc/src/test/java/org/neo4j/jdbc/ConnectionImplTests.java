@@ -70,6 +70,7 @@ import org.neo4j.bolt.connection.summary.RollbackSummary;
 import org.neo4j.jdbc.ConnectionImpl.TranslatorChain;
 import org.neo4j.jdbc.authn.spi.Authentication;
 import org.neo4j.jdbc.internal.bolt.BoltAdapters;
+import org.neo4j.jdbc.tracing.Neo4jTracer;
 import org.neo4j.jdbc.translator.spi.Translator;
 
 import static com.github.stefanbirkner.systemlambda.SystemLambda.restoreSystemProperties;
@@ -877,6 +878,19 @@ class ConnectionImplTests {
 				Arguments.of(Neo4jConnection.class, true), Arguments.of(Wrapper.class, true),
 				Arguments.of(AutoCloseable.class, true), Arguments.of(Object.class, true),
 				Arguments.of(Statement.class, false));
+	}
+
+	@Test
+	void shouldProvideTracerAsObservations() {
+		// given
+		var connection = makeConnection(mock(BoltConnection.class));
+
+		// when & then
+		assertThat(connection.observation()).isSameAs(BoltConnectionObservations.NoopObservation.INSTANCE);
+
+		var tracer = mock(Neo4jTracer.class);
+		connection.setTracer(tracer);
+		assertThat(connection.observation()).isInstanceOf(BoltConnectionObservations.TracerObservation.class);
 	}
 
 	@Test

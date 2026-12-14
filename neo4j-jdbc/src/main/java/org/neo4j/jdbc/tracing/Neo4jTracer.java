@@ -40,4 +40,31 @@ public interface Neo4jTracer {
 	 */
 	Neo4jSpan start(String name, Map<String, String> tags);
 
+	/**
+	 * Starts a new span as a child of the given trace context. This is useful when a span
+	 * is started in a different thread than the one the parent context was captured in.
+	 * Implementations that cannot capture and restore a context may ignore the given
+	 * context and behave like {@link #start(String, Map)}.
+	 * @param name the name of the span to start
+	 * @param tags optional list of tags, should be {@literal null} safe
+	 * @param parentContext the parent context, maybe {@literal null}
+	 * @return a new span
+	 * @since 6.16.0
+	 */
+	default Neo4jSpan start(String name, Map<String, String> tags, Neo4jTraceContext parentContext) {
+		return start(name, tags);
+	}
+
+	/**
+	 * Captures the trace context that is currently active in the calling thread. The
+	 * returned value can be passed to {@link #start(String, Map, Neo4jTraceContext)} from
+	 * another thread. Implementations that do not support cross thread propagation may
+	 * return {@literal null}.
+	 * @return the current trace context or {@literal null} if there is none
+	 * @since 6.16.0
+	 */
+	default Neo4jTraceContext captureContext() {
+		return null;
+	}
+
 }

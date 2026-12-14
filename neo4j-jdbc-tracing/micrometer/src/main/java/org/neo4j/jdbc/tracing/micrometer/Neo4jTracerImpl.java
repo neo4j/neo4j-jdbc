@@ -21,26 +21,62 @@ package org.neo4j.jdbc.tracing.micrometer;
 import java.util.Map;
 
 import io.micrometer.tracing.Span;
+import io.micrometer.tracing.TraceContext;
 import io.micrometer.tracing.Tracer;
+import io.micrometer.tracing.propagation.Propagator;
 import org.neo4j.jdbc.tracing.Neo4jSpan;
+import org.neo4j.jdbc.tracing.Neo4jTraceContext;
 import org.neo4j.jdbc.tracing.Neo4jTracer;
 
 final class Neo4jTracerImpl implements Neo4jTracer {
 
 	private final Tracer tracer;
 
+	private final Propagator propagator;
+
 	Neo4jTracerImpl(Tracer tracer) {
+		this(tracer, null);
+	}
+
+	Neo4jTracerImpl(Tracer tracer, Propagator propagator) {
 		this.tracer = tracer;
+		this.propagator = propagator;
 	}
 
 	@Override
 	public Neo4jSpan start(String name, Map<String, String> tags) {
+		return start(name, tags, null);
+	}
+
+	@Override
+	public Neo4jSpan start(String name, Map<String, String> tags, Neo4jTraceContext parentContext) {
 		var builder = this.tracer.spanBuilder().name(name).kind(Span.Kind.CLIENT);
+		if (parentContext instanceof MicrometerTraceContext context) {
+			builder.setParent(context.context());
+		}
+		else {
+			var currentContext = this.tracer.currentTraceContext().context();
+			if (currentContext != null) {
+				builder.setParent(currentContext);
+			}
+		}
 		if (tags != null) {
 			tags.forEach(builder::tag);
 		}
 		var span = builder.start();
-		return new Neo4jSpanImpl(span, this.tracer.withSpan(span));
+		return new Neo4jSpanImpl(span, this.tracer.withSpan(span), this.propagator);
+	}
+
+	@Override
+	public Neo4jTraceContext captureContext() {
+		var context = this.tracer.currentTraceContext().context();
+		if (context == null || context.traceId() == null || context.spanId() == null) {
+			return null;
+		}
+		return new MicrometerTraceContext(context);
+	}
+
+	private record MicrometerTraceContext(TraceContext context) implements Neo4jTraceContext {
 	}
 
 }

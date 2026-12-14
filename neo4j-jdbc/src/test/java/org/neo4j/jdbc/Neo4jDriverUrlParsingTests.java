@@ -30,6 +30,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -47,6 +48,7 @@ import org.neo4j.bolt.connection.AuthTokens;
 import org.neo4j.bolt.connection.BoltConnection;
 import org.neo4j.bolt.connection.BoltConnectionProvider;
 import org.neo4j.bolt.connection.BoltConnectionProviderFactory;
+import org.neo4j.bolt.connection.BoltProtocolVersion;
 import org.neo4j.bolt.connection.LoggingProvider;
 import org.neo4j.bolt.connection.observation.ObservationProvider;
 import org.neo4j.bolt.connection.values.ValueFactory;
@@ -637,6 +639,38 @@ class Neo4jDriverUrlParsingTests {
 		then(this.boltConnectionProvider).should()
 			.connect(any(), any(), any(), any(), anyInt(), anyLong(), any(), any(), any(), any(), any());
 		assertThat(optionCorrect).isTrue();
+	}
+
+	@Test
+	void shouldUseTracingObservationProviderAndObserveCapableBoltVersion() throws SQLException {
+
+		var capturedObservationProvider = new AtomicReference<ObservationProvider>();
+		var capturedAdditionalConfig = new AtomicReference<Map<String, ?>>();
+		var singleBCPF = List.<BoltConnectionProviderFactory>of(new BoltConnectionProviderFactory() {
+			@Override
+			public boolean supports(String s) {
+				return true;
+			}
+
+			@Override
+			public BoltConnectionProvider create(LoggingProvider loggingProvider, ValueFactory valueFactory,
+					ObservationProvider observationProvider, Map<String, ?> additionalConfig) {
+				capturedObservationProvider.set(observationProvider);
+				capturedAdditionalConfig.set(additionalConfig);
+				return Neo4jDriverUrlParsingTests.this.boltConnectionProvider;
+			}
+		});
+
+		var driver = new Neo4jDriver(singleBCPF);
+
+		var props = new Properties();
+		props.put("username", "test");
+		props.put("password", "password");
+		driver.connect("jdbc:neo4j://host:1000/database", props);
+
+		assertThat(capturedObservationProvider.get())
+			.isInstanceOf(BoltConnectionObservations.TracerBoltObservationProvider.class);
+		assertThat(capturedAdditionalConfig.get().get("maxVersion")).isEqualTo(new BoltProtocolVersion(6, 2));
 	}
 
 	@Test

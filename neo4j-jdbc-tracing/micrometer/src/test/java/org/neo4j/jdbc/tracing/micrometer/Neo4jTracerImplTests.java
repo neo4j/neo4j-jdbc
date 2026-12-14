@@ -18,6 +18,7 @@
  */
 package org.neo4j.jdbc.tracing.micrometer;
 
+import java.util.HashMap;
 import java.util.Map;
 
 import io.micrometer.tracing.test.simple.SimpleTracer;
@@ -36,6 +37,53 @@ class Neo4jTracerImplTests {
 		assertThat(span).isNotNull();
 		assertThatNoException().isThrownBy(() -> span.annotate("whatever"));
 		assertThatNoException().isThrownBy(span::end);
+	}
+
+	@Test
+	void shouldPropagateCurrentTraceContext() {
+
+		var micrometerTracer = new SimpleTracer();
+		var parent = micrometerTracer.nextSpan().name("parent").start();
+		var parentScope = micrometerTracer.withSpan(parent);
+		try {
+			var tracer = new Neo4jTracerImpl(micrometerTracer);
+			var span = tracer.start("test", Map.of());
+
+			var headers = new HashMap<String, String>();
+			span.propagate(headers::put);
+
+			var context = micrometerTracer.currentSpan().context();
+			var traceId = "0".repeat(32 - context.traceId().length()) + context.traceId();
+			var spanId = "0".repeat(16 - context.spanId().length()) + context.spanId();
+			assertThat(headers.get("traceparent")).startsWith("00-%s-%s-".formatted(traceId, spanId));
+
+			span.deactivate();
+			assertThat(micrometerTracer.currentSpan().context()).isSameAs(parent.context());
+			assertThatNoException().isThrownBy(span::end);
+		}
+		finally {
+			parentScope.close();
+			parent.end();
+		}
+	}
+
+	@Test
+	void shouldStartChildSpanFromCapturedContext() {
+
+		var micrometerTracer = new SimpleTracer();
+		var parent = micrometerTracer.nextSpan().name("parent").start();
+		var parentScope = micrometerTracer.withSpan(parent);
+		var tracer = new Neo4jTracerImpl(micrometerTracer);
+		var capturedContext = tracer.captureContext();
+		parentScope.close();
+
+		var child = tracer.start("child", Map.of(), capturedContext);
+		var childSpan = micrometerTracer.lastSpan();
+		assertThat(childSpan.getTraceId()).isEqualTo(parent.getTraceId());
+		assertThat(childSpan.getParentId()).isEqualTo(parent.getSpanId());
+
+		child.end();
+		parent.end();
 	}
 
 }

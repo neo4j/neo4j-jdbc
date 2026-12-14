@@ -71,7 +71,9 @@ import org.neo4j.bolt.connection.BoltConnection;
 import org.neo4j.bolt.connection.exception.BoltConnectionReadTimeoutException;
 import org.neo4j.bolt.connection.exception.BoltFailureException;
 import org.neo4j.bolt.connection.message.Messages;
+import org.neo4j.bolt.connection.observation.ImmutableObservation;
 import org.neo4j.jdbc.BoltConnectionObservations.NoopObservation;
+import org.neo4j.jdbc.BoltConnectionObservations.TracerObservation;
 import org.neo4j.jdbc.Neo4jException.GQLError;
 import org.neo4j.jdbc.Neo4jTransaction.State;
 import org.neo4j.jdbc.authn.spi.Authentication;
@@ -176,6 +178,8 @@ final class ConnectionImpl implements Neo4jConnection {
 	private final Consumer<Boolean> onClose;
 
 	private final Set<ConnectionListener> listeners = new HashSet<>();
+
+	private volatile Neo4jTracer tracer;
 
 	ConnectionImpl(URI databaseUrl, Supplier<Authentication> authenticationSupplier,
 			Function<Authentication, BoltConnection> boltConnectionSupplier, Supplier<List<Translator>> translators,
@@ -651,7 +655,7 @@ final class ConnectionImpl implements Neo4jConnection {
 
 		try {
 			var handler = new BasicResponseHandler();
-			var future = this.boltConnection.writeAndFlush(handler, Messages.reset(), NoopObservation.INSTANCE)
+			var future = this.boltConnection.writeAndFlush(handler, Messages.reset(), this.observation())
 				.thenCompose(ignored -> handler.summaries())
 				.toCompletableFuture();
 			if (timeout > 0) {
@@ -905,7 +909,7 @@ final class ConnectionImpl implements Neo4jConnection {
 				this.autoCommit, getAccessMode(), null, this.databaseName,
 				state -> this.resetNeeded.compareAndSet(false,
 						EnumSet.of(State.FAILED, State.OPEN_FAILED).contains(state)),
-				this.authenticationManager.getOrRefresh());
+				this.authenticationManager.getOrRefresh(), this::observation);
 		return this.transaction;
 	}
 
@@ -924,7 +928,7 @@ final class ConnectionImpl implements Neo4jConnection {
 				this.autoCommit, getAccessMode(), null, this.databaseName,
 				state -> this.metaDataResetNeeded.compareAndSet(false,
 						EnumSet.of(State.FAILED, State.OPEN_FAILED).contains(state)),
-				this.authenticationManager.getOrRefresh());
+				this.authenticationManager.getOrRefresh(), this::observation);
 	}
 
 	private Map<String, Object> getCombinedTransactionMetadata(Map<String, Object> additionalTransactionMetadata)
@@ -1068,10 +1072,16 @@ final class ConnectionImpl implements Neo4jConnection {
 
 	@Override
 	public void setTracer(Neo4jTracer tracer) {
+		this.tracer = tracer;
 		if (tracer != null
 				&& this.listeners.stream().noneMatch(l -> l instanceof Tracing t && t.usingSameTracer(tracer))) {
 			this.addListener(new Tracing(tracer, this));
 		}
+	}
+
+	ImmutableObservation observation() {
+		var currentTracer = this.tracer;
+		return (currentTracer != null) ? new TracerObservation(currentTracer) : NoopObservation.INSTANCE;
 	}
 
 	static boolean forceCypher(String sql) {

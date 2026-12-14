@@ -19,6 +19,7 @@
 package org.neo4j.jdbc.tracing.micrometer;
 
 import io.micrometer.tracing.Tracer;
+import io.micrometer.tracing.propagation.Propagator;
 import org.neo4j.jdbc.tracing.Neo4jTracer;
 
 /**
@@ -30,12 +31,28 @@ import org.neo4j.jdbc.tracing.Neo4jTracer;
 public final class Neo4jTracingBridge {
 
 	/**
-	 * Creates a new {@link Neo4jTracer tracer} delegating to a Micrometer tracer.
+	 * Creates a new {@link Neo4jTracer tracer} delegating to a Micrometer tracer. The
+	 * resulting tracer will only propagate the W3C {@code traceparent} header derived
+	 * from the current Micrometer {@link io.micrometer.tracing.TraceContext}.
 	 * @param tracer the Micrometer tracer to delegate to
 	 * @return a new Neo4j tracer
 	 */
 	public static Neo4jTracer to(Tracer tracer) {
 		return new Neo4jTracerImpl(tracer);
+	}
+
+	/**
+	 * Creates a new {@link Neo4jTracer tracer} delegating to a Micrometer tracer and the
+	 * given {@link Propagator propagator}. Use this overload if you want full control
+	 * over the propagated headers, for example to also propagate {@code tracestate} or
+	 * baggage.
+	 * @param tracer the Micrometer tracer to delegate to
+	 * @param propagator the propagator used to inject the current trace context
+	 * @return a new Neo4j tracer
+	 * @since 6.16.0
+	 */
+	public static Neo4jTracer to(Tracer tracer, Propagator propagator) {
+		return new Neo4jTracerImpl(tracer, propagator);
 	}
 
 	private Neo4jTracingBridge() {

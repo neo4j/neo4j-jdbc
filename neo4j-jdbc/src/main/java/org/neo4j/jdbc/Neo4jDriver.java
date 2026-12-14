@@ -284,7 +284,7 @@ public final class Neo4jDriver implements Neo4jDriverExtensions {
 	private static final BoltProtocolVersion MIN_BOLT_VERSION = new BoltProtocolVersion(5, 1);
 
 	private static final Map<String, Object> BOLT_CONNECTION_OPTIONS = Map.of("eventLoopThreadNamePrefix",
-			"Neo4jJDBCDriverIO", "maxVersion", new BoltProtocolVersion(6, 1));
+			"Neo4jJDBCDriverIO", "maxVersion", new BoltProtocolVersion(6, 2));
 
 	/*
 	 * Register one default instance globally.
@@ -451,7 +451,7 @@ public final class Neo4jDriver implements Neo4jDriverExtensions {
 
 	private final Set<DriverListener> listeners = ConcurrentHashMap.newKeySet();
 
-	private Neo4jTracer tracer;
+	private volatile Neo4jTracer tracer;
 
 	private Supplier<Authentication> authenticationSupplier;
 
@@ -530,7 +530,7 @@ public final class Neo4jDriver implements Neo4jDriverExtensions {
 
 		synchronized (this) {
 			if (this.tracer != null) {
-				connection.addListener(new Tracing(this.tracer, connection));
+				connection.setTracer(this.tracer);
 			}
 		}
 
@@ -625,7 +625,8 @@ public final class Neo4jDriver implements Neo4jDriverExtensions {
 					.filter(factory -> factory.supports(scheme))
 					.findFirst()
 					.map(factory -> factory.create(BoltAdapters.newLoggingProvider(), BoltAdapters.getValueFactory(),
-							BoltConnectionObservations.NoopBoltObservationProvider.INSTANCE, additionalOptions))
+							new BoltConnectionObservations.TracerBoltObservationProvider(() -> this.tracer),
+							additionalOptions))
 					.orElseThrow(() -> new RuntimeException(
 							"Failed to load a connection provider supporting target %s".formatted(targetUri))));
 
