@@ -101,7 +101,29 @@ class SparkSubqueryCleaningTranslatorTests {
 		return Stream.of(Arguments.of(
 				"MATCH (m:Movie)<-[:ACTED_IN]-(p:Person) RETURN m.title AS title, collect(p.name) AS actors ORDER BY m.title",
 				true), Arguments.of("INSERT INTO Movie(title, year) VALUES (?, ?)", false),
-				Arguments.of("SELECT * FROM Movie", false), Arguments.of("RETURN 1", true));
+				Arguments.of("SELECT * FROM Movie", false), Arguments.of("RETURN 1", true),
+				// Cypher 5 only
+				Arguments.of("RETURN 0X1F AS hex", true), Arguments.of("RETURN 017 AS octal", true),
+				// Cypher 25 only
+				Arguments.of("LET x = 1 RETURN x", true), Arguments.of("MATCH (n) FILTER n.age > 30 RETURN n", true));
+	}
+
+	static Stream<Arguments> eachGrammarShouldOnlyAcceptItsOwnDialect() {
+		return Stream.of(Arguments.of("RETURN 0X1F AS hex", true, false),
+				Arguments.of("RETURN 017 AS octal", true, false), Arguments.of("LET x = 1 RETURN x", false, true),
+				Arguments.of("MATCH (n) FILTER n.age > 30 RETURN n", false, true),
+				Arguments.of("MATCH (n) RETURN n", true, true), Arguments.of("SELECT * FROM Movie", false, false),
+				Arguments.of("RETURN s'Hello {1}'", false, true),
+				// Dangling escape in an interpolated string, a lexer error in Cypher 25
+				Arguments.of("RETURN s'Hello \\", false, false));
+	}
+
+	@ParameterizedTest
+	@MethodSource
+	void eachGrammarShouldOnlyAcceptItsOwnDialect(String statement, boolean cypher5, boolean cypher25) {
+
+		assertThat(SparkSubqueryCleaningTranslator.canParseAsCypher5(statement)).isEqualTo(cypher5);
+		assertThat(SparkSubqueryCleaningTranslator.canParseAsCypher25(statement)).isEqualTo(cypher25);
 	}
 
 	@ParameterizedTest
@@ -109,7 +131,12 @@ class SparkSubqueryCleaningTranslatorTests {
 	void shouldDetectParsableCypher(String statement, boolean expectation) {
 
 		var translator = new SparkSubqueryCleaningTranslator(RANDOM_PRECEDENCE);
-		assertThat(translator.canParseAsCypher(statement)).isEqualTo(expectation);
+
+		// We might want to replace Unicode escape characters in the future
+		// https://github.com/neo-technology/neo4j/blob/dev/public/community/cypher/front-end/parser/common/antlr-ast-common/src/main/java/org/neo4j/cypher/internal/parser/lexer/UnicodeEscapeReplacementReader.java
+		assertThat(SparkSubqueryCleaningTranslator.canParseAsCypher5(statement)
+				|| SparkSubqueryCleaningTranslator.canParseAsCypher25(statement))
+			.isEqualTo(expectation);
 	}
 
 	@Test

@@ -55,7 +55,7 @@ class DatabaseMetadataVirtualGraphIT extends AbstractDatabaseMetadata {
 			"cbv1", "cbv2");
 
 	DatabaseMetadataVirtualGraphIT() {
-		super(false);
+		super(true);
 
 		super.doClean = false;
 		super.doCreateDatabases = false;
@@ -77,7 +77,7 @@ class DatabaseMetadataVirtualGraphIT extends AbstractDatabaseMetadata {
 
 	@Override
 	boolean apocShouldBeAvailable() {
-		return false;
+		return true;
 	}
 
 	@Override

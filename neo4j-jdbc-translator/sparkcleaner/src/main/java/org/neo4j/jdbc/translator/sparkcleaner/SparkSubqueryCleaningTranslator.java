@@ -21,13 +21,24 @@ package org.neo4j.jdbc.translator.sparkcleaner;
 import java.sql.DatabaseMetaData;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 import org.antlr.v4.runtime.BailErrorStrategy;
+import org.antlr.v4.runtime.BaseErrorListener;
+import org.antlr.v4.runtime.CharStream;
 import org.antlr.v4.runtime.CharStreams;
 import org.antlr.v4.runtime.CommonTokenStream;
+import org.antlr.v4.runtime.Lexer;
+import org.antlr.v4.runtime.Parser;
+import org.antlr.v4.runtime.RecognitionException;
+import org.antlr.v4.runtime.Recognizer;
+import org.antlr.v4.runtime.TokenStream;
 import org.antlr.v4.runtime.atn.PredictionMode;
 import org.antlr.v4.runtime.misc.ParseCancellationException;
+import org.neo4j.cypher.internal.parser.v25.Cypher25Lexer;
+import org.neo4j.cypher.internal.parser.v25.Cypher25Parser;
 import org.neo4j.cypher.internal.parser.v5.Cypher5Lexer;
 import org.neo4j.cypher.internal.parser.v5.Cypher5Parser;
 import org.neo4j.jdbc.translator.spi.Translator;
@@ -36,7 +47,7 @@ import org.neo4j.jdbc.translator.spi.Translator;
  * This translator will search for the occurrence of {@literal SPARK_GEN_SUBQ_} in a query
  * before passing it on towards to the next translator. If such a literal is found, a
  * check if it might be a spark subquery containing cypher instead of SQL is performed.
- * The check is performed by parsing it with jOOQ as well.
+ * The check is performed by parsing it as Cypher 5 first and Cypher 25 second.
  *
  * @author Michael J. Simons
  * @since 6.1.2
@@ -64,10 +75,12 @@ final class SparkSubqueryCleaningTranslator implements Translator {
 		}
 
 		var extractedSubquery = extractSubquery(statement);
-		return extractedSubquery.filter(this::canParseAsCypher).map(v -> """
-				/*+ NEO4J FORCE_CYPHER */
-				CALL {%s} RETURN * LIMIT 1
-				""".formatted(v).strip()).orElse(null);
+		return extractedSubquery.filter(statement1 -> canParseAsCypher5(statement1) || canParseAsCypher25(statement1))
+			.map(v -> """
+					/*+ NEO4J FORCE_CYPHER */
+					CALL {%s} RETURN * LIMIT 1
+					""".formatted(v).strip())
+			.orElse(null);
 	}
 
 	static boolean mightBeASparkQuery(String statement) {
@@ -82,23 +95,42 @@ final class SparkSubqueryCleaningTranslator implements Translator {
 		return Optional.of(matcher.group(1).trim());
 	}
 
-	boolean canParseAsCypher(String statement) {
+	static boolean canParseAsCypher5(String statement) {
+		return canParse(statement, Cypher5Lexer::new, Cypher5Parser::new, Cypher5Parser::statements);
+	}
 
-		// We might want to replace Unicode escape characters in the future
-		// https://github.com/neo-technology/neo4j/blob/dev/public/community/cypher/front-end/parser/common/antlr-ast-common/src/main/java/org/neo4j/cypher/internal/parser/lexer/UnicodeEscapeReplacementReader.java
-		var tokens = new CommonTokenStream(new Cypher5Lexer(CharStreams.fromString(statement)));
-		var parser = new Cypher5Parser(tokens);
+	static boolean canParseAsCypher25(String statement) {
+		return canParse(statement, Cypher25Lexer::new, Cypher25Parser::new, Cypher25Parser::statements);
+	}
+
+	private static <P extends Parser> boolean canParse(String statement, Function<CharStream, Lexer> lexerFactory,
+			Function<TokenStream, P> parserFactory, Consumer<P> entryPoint) {
+
+		var lexer = lexerFactory.apply(CharStreams.fromString(statement));
+		lexer.removeErrorListeners();
+		lexer.addErrorListener(ThrowingErrorListener.INSTANCE);
+		var tokens = new CommonTokenStream(lexer);
+		try {
+			// Tokenize everything upfront, so that lexer errors fail fast and are not
+			// retried with the second prediction mode
+			tokens.fill();
+		}
+		catch (ParseCancellationException ex) {
+			return false;
+		}
+		var parser = parserFactory.apply(tokens);
+		parser.removeErrorListeners();
 		parser.getInterpreter().setPredictionMode(PredictionMode.SLL);
 		parser.setErrorHandler(new BailErrorStrategy());
 		try {
-			parser.statements();
+			entryPoint.accept(parser);
 		}
 		catch (Exception ex) {
 			tokens.seek(0);
 			parser.reset();
 			parser.getInterpreter().setPredictionMode(PredictionMode.LL);
 			try {
-				parser.statements();
+				entryPoint.accept(parser);
 			}
 			catch (ParseCancellationException ex2) {
 				return false;
@@ -106,6 +138,22 @@ final class SparkSubqueryCleaningTranslator implements Translator {
 		}
 
 		return true;
+	}
+
+	/**
+	 * Turns errors reported by a lexer into a {@link ParseCancellationException} instead
+	 * of printing them to the console and skipping the offending input.
+	 */
+	private static final class ThrowingErrorListener extends BaseErrorListener {
+
+		static final ThrowingErrorListener INSTANCE = new ThrowingErrorListener();
+
+		@Override
+		public void syntaxError(Recognizer<?, ?> recognizer, Object offendingSymbol, int line, int charPositionInLine,
+				String msg, RecognitionException ex) {
+			throw new ParseCancellationException("line %d:%d %s".formatted(line, charPositionInLine, msg), ex);
+		}
+
 	}
 
 }

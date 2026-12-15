@@ -130,6 +130,7 @@
 
 	<properties>
 		<aggregate.report.dir>neo4j-jdbc-test-results/target/site/jacoco-aggregate/jacoco.xml</aggregate.report.dir>
+		<antlr4.version>4.13.2</antlr4.version>
 		<archunit.version>1.5.1</archunit.version>
 		<asciidoctor-maven-plugin.version>3.2.0</asciidoctor-maven-plugin.version>
 		<asciidoctorj.pdf.version>2.3.28</asciidoctorj.pdf.version>
@@ -142,7 +143,6 @@
 		<covered-ratio-complexity>0.05</covered-ratio-complexity>
 		<covered-ratio-instructions>0.05</covered-ratio-instructions>
 		<cyclonedx-maven-plugin.version>2.9.3</cyclonedx-maven-plugin.version>
-		<cypher-v5-antlr-parser.version>5.26.35</cypher-v5-antlr-parser.version>
 		<docker-maven-plugin.version>0.49.0</docker-maven-plugin.version>
 		<dotenv-java.version>3.2.0</dotenv-java.version>
 		<duckdb_jdbc.version>2.0.1.0</duckdb_jdbc.version>
@@ -150,6 +150,8 @@
 		<exec-maven-plugin.version>3.8.0</exec-maven-plugin.version>
 		<flatten-maven-plugin.version>1.10.1</flatten-maven-plugin.version>
 		<git-commit-id-maven-plugin.version>10.1.0</git-commit-id-maven-plugin.version>
+		<gmavenplus-plugin.version>5.1.0</gmavenplus-plugin.version>
+		<groovy.version>6.0.1</groovy.version>
 		<jackson-databind-nullable.version>0.2.13</jackson-databind-nullable.version>
 		<jackson.version>2.23.1</jackson.version>
 		<jacoco-maven-plugin.version>0.8.16</jacoco-maven-plugin.version>
@@ -194,7 +196,7 @@
 		<neo4j-cypher-dsl.version>2026.0.0</neo4j-cypher-dsl.version>
 		<neo4j-jdbc.previous.version>6.15.2</neo4j-jdbc.previous.version>
 		<neo4j.image>neo4j:${neo4j.version}</neo4j.image>
-		<neo4j.version>2026.07.1</neo4j.version>
+		<neo4j.version>2026.11.0</neo4j.version>
 		<netty.version>4.1.142.Final</netty.version>
 		<openapi-generator-maven-plugin.version>7.28.0</openapi-generator-maven-plugin.version>
 		<opencsv.version>5.12.0</opencsv.version>
@@ -324,6 +326,11 @@
 				<version>${jaxb-api.version}</version>
 			</dependency>
 			<dependency>
+				<groupId>org.antlr</groupId>
+				<artifactId>antlr4-runtime</artifactId>
+				<version>${antlr4.version}</version>
+			</dependency>
+			<dependency>
 				<!-- We of course don't use it directly, it's just that opencsv which we use for testing brings it in,
 				and they don't care if it doesn't converge with their dependencies…) -->
 				<groupId>org.apache.commons</groupId>
@@ -367,8 +374,17 @@
 			</dependency>
 			<dependency>
 				<groupId>org.neo4j</groupId>
+				<artifactId>cypher-v25-antlr-parser</artifactId>
+				<version>${neo4j.version}</version>
+				<classifier>grammar</classifier>
+				<type>zip</type>
+			</dependency>
+			<dependency>
+				<groupId>org.neo4j</groupId>
 				<artifactId>cypher-v5-antlr-parser</artifactId>
-				<version>${cypher-v5-antlr-parser.version}</version>
+				<version>${neo4j.version}</version>
+				<classifier>grammar</classifier>
+				<type>zip</type>
 			</dependency>
 			<dependency>
 				<groupId>org.slf4j</groupId>
@@ -381,6 +397,29 @@
 	<build>
 		<pluginManagement>
 			<plugins>
+				<plugin>
+					<groupId>org.antlr</groupId>
+					<artifactId>antlr4-maven-plugin</artifactId>
+					<version>${antlr4.version}</version>
+				</plugin>
+				<plugin>
+					<groupId>org.apache.maven.plugins</groupId>
+					<artifactId>maven-dependency-plugin</artifactId>
+					<version>${maven-dependency-plugin.version}</version>
+				</plugin>
+				<plugin>
+					<groupId>org.codehaus.gmavenplus</groupId>
+					<artifactId>gmavenplus-plugin</artifactId>
+					<version>${gmavenplus-plugin.version}</version>
+					<dependencies>
+						<dependency>
+							<groupId>org.apache.groovy</groupId>
+							<artifactId>groovy</artifactId>
+							<version>${groovy.version}</version>
+							<scope>runtime</scope>
+						</dependency>
+					</dependencies>
+				</plugin>
 				<plugin>
 					<groupId>org.codehaus.mojo</groupId>
 					<artifactId>flatten-maven-plugin</artifactId>
@@ -473,6 +512,12 @@
 								<type>LICENSE_NAME</type>
 								<rule>APPROVE</rule>
 								<value>MIT</value>
+							</dependencyPolicy>
+							<!-- BSD 3-Clause, shaded into the Spark cleaning translator -->
+							<dependencyPolicy>
+								<type>ARTIFACT_PATTERN</type>
+								<rule>APPROVE</rule>
+								<value>org.antlr:antlr4-runtime:*</value>
 							</dependencyPolicy>
 							<!-- Testing only -->
 							<dependencyPolicy>
@@ -858,6 +903,9 @@
 								<exclude>org.neo4j.jdbc.Neo4jTransaction</exclude>
 								<!-- This is shady stuff -->
 								<exclude>org.neo4j.jdbc.translator.sparkcleaner.internal.shaded</exclude>
+								<!-- Generated from the Cypher grammars, relocated into the above package after this check runs -->
+								<exclude>org.neo4j.cypher.internal.parser.v5</exclude>
+								<exclude>org.neo4j.cypher.internal.parser.v25</exclude>
 							</excludes>
 						</parameter>
 					</configuration>
@@ -922,16 +970,6 @@
 										<ignoreVersion>
 											<type>range</type>
 											<version>[3.20.0,)</version>
-										</ignoreVersion>
-									</ignoreVersions>
-								</rule>
-								<rule>
-									<groupId>org.neo4j</groupId>
-									<artifactId>cypher-v5-antlr-parser</artifactId>
-									<ignoreVersions>
-										<ignoreVersion>
-											<type>range</type>
-											<version>[2025.01.0,)</version>
 										</ignoreVersion>
 									</ignoreVersions>
 								</rule>

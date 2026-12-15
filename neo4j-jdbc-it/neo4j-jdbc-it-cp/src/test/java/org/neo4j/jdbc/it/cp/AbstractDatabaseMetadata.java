@@ -1066,10 +1066,9 @@ abstract class AbstractDatabaseMetadata extends IntegrationTestBase {
 	}
 
 	@Test
+	@DisabledIf("runningAgainstVirtualGraphs")
 	void getColumnsWithPoint() throws SQLException {
-		if (!runningAgainstVirtualGraphs()) {
-			executeQueryWithoutResult("Create (:TestP {nameToFind: point({srid:7203, x: 3.0, y: 0.0})})");
-		}
+		executeQueryWithoutResult("Create (:TestP {nameToFind: point({srid:7203, x: 3.0, y: 0.0})})");
 		var databaseMetadata = this.connection.getMetaData();
 		try (var rs = databaseMetadata.getColumns(null, null, "TestP", "name%")) {
 			assertThat(rs.next()).isTrue();
