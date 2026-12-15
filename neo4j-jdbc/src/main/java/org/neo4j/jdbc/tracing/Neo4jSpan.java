@@ -22,15 +22,21 @@ import java.util.Map;
 
 /**
  * This interface is meant to be a small abstraction over spans, with enough functionality
- * needed in the core of the driver. A span is meant to be started through
- * {@link Neo4jTracer#start(String, Map)}. The span must be active and in scope until
- * {@link #end()} has been called on the span. This shall remove this span from scope and
- * end it.
+ * needed in the core of the driver. Spans are created by {@link Neo4jTracer} and
+ * depending on method used spans may have their scope closed automatically when they are
+ * ended.
  *
  * @author Michael J. Simons
  * @since 6.3.0
  */
 public interface Neo4jSpan {
+
+	/**
+	 * Returns the span id.
+	 * @return the span id
+	 * @since 6.17.0
+	 */
+	String spanId();
 
 	/**
 	 * Annotates a point in time on this span.
@@ -39,7 +45,28 @@ public interface Neo4jSpan {
 	void annotate(String name);
 
 	/**
-	 * Removes the span from scope and ends it.
+	 * Record the error for this span.
+	 * @param throwable the error
+	 * @since 6.17.0
+	 */
+	default void error(Throwable throwable) {
+		// noop for backwards compatibility
+	}
+
+	/**
+	 * Adds the provided tags and ends this span. If the span was created with automatic
+	 * scope management, its scope is closed as well.
+	 * @param tags optional tags, should be {@literal null} safe
+	 * @since 6.17.0
+	 */
+	default void end(Map<String, String> tags) {
+		// tags ignored for backwards compatibility
+		end();
+	}
+
+	/**
+	 * Ends this span. If the span was created with automatic scope management, its scope
+	 * is closed as well.
 	 */
 	void end();
 

@@ -83,7 +83,8 @@ class DefaultTransactionImplTests {
 		var boltConnection = mockBoltConnection();
 		this.transaction = new DefaultTransactionImpl(boltConnection, null, null, NOOP_HANDLER, false, autoCommit,
 				AccessMode.WRITE, null, "aBeautifulDatabase", state -> {
-				}, Authentication.usernameAndPassword("foo", "bar"));
+				}, Authentication.usernameAndPassword("foo", "bar"),
+				BoltConnectionObservations.NoopBoltObservationProvider.INSTANCE);
 
 		assertThat(this.transaction.getState()).isEqualTo(Neo4jTransaction.State.NEW);
 		assertThat(this.transaction.isRunnable()).isEqualTo(true);
@@ -108,7 +109,8 @@ class DefaultTransactionImplTests {
 		var boltConnection = mockBoltConnection();
 		this.transaction = new DefaultTransactionImpl(boltConnection, null, null, NOOP_HANDLER, false, true,
 				AccessMode.WRITE, null, "aBeautifulDatabase", state -> {
-				}, Authentication.usernameAndPassword("foo", "bar"));
+				}, Authentication.usernameAndPassword("foo", "bar"),
+				BoltConnectionObservations.NoopBoltObservationProvider.INSTANCE);
 		var query = "query";
 		var fetchSize = 5;
 		given(boltConnection.writeAndFlush(any(), messageTypeMatcher(List.of(RunMessage.class, PullMessage.class)),
@@ -154,7 +156,8 @@ class DefaultTransactionImplTests {
 		var boltConnection = mockBoltConnection();
 		this.transaction = new DefaultTransactionImpl(boltConnection, null, null, NOOP_HANDLER, false, true,
 				AccessMode.WRITE, null, "aBeautifulDatabase", state -> {
-				}, Authentication.usernameAndPassword("foo", "bar"));
+				}, Authentication.usernameAndPassword("foo", "bar"),
+				BoltConnectionObservations.NoopBoltObservationProvider.INSTANCE);
 		var query = "query";
 		var fetchSize = 5;
 
@@ -197,7 +200,8 @@ class DefaultTransactionImplTests {
 		var boltConnection = mockBoltConnection();
 		this.transaction = new DefaultTransactionImpl(boltConnection, null, null, NOOP_HANDLER, false, true,
 				AccessMode.WRITE, Neo4jTransaction.State.READY, "aBeautifulDatabase", state -> {
-				}, Authentication.usernameAndPassword("foo", "bar"));
+				}, Authentication.usernameAndPassword("foo", "bar"),
+				BoltConnectionObservations.NoopBoltObservationProvider.INSTANCE);
 		var fetchSize = 5;
 		var runResponse = mock(Neo4jTransaction.RunResponse.class);
 		given(runResponse.queryId()).willReturn(-1L);
@@ -234,7 +238,8 @@ class DefaultTransactionImplTests {
 		var boltConnection = mockBoltConnection();
 		this.transaction = new DefaultTransactionImpl(boltConnection, null, null, NOOP_HANDLER, false, true,
 				AccessMode.WRITE, Neo4jTransaction.State.READY, "aBeautifulDatabase", state -> {
-				}, Authentication.usernameAndPassword("foo", "bar"));
+				}, Authentication.usernameAndPassword("foo", "bar"),
+				BoltConnectionObservations.NoopBoltObservationProvider.INSTANCE);
 		given(boltConnection.writeAndFlush(any(), anyList(), any()))
 			.willAnswer((Answer<CompletableFuture<Void>>) invocation -> {
 				invocation.<ResponseHandler>getArgument(0).onCommitSummary(mock(CommitSummary.class));
@@ -269,7 +274,8 @@ class DefaultTransactionImplTests {
 		var boltConnection = mockBoltConnection();
 		this.transaction = new DefaultTransactionImpl(boltConnection, null, null, NOOP_HANDLER, false, true,
 				AccessMode.WRITE, Neo4jTransaction.State.READY, "aBeautifulDatabase", state -> {
-				}, Authentication.usernameAndPassword("foo", "bar"));
+				}, Authentication.usernameAndPassword("foo", "bar"),
+				BoltConnectionObservations.NoopBoltObservationProvider.INSTANCE);
 		given(boltConnection.writeAndFlush(any(), anyList(), any()))
 			.willAnswer((Answer<CompletableFuture<Void>>) invocation -> {
 				invocation.<ResponseHandler>getArgument(0).onRollbackSummary(mock(RollbackSummary.class));
@@ -327,7 +333,7 @@ class DefaultTransactionImplTests {
 		var boltConnection = mockBoltConnection();
 		this.transaction = new DefaultTransactionImpl(boltConnection, null, null, NOOP_HANDLER, false, false,
 				AccessMode.WRITE, Neo4jTransaction.State.READY, "aBeautifulDatabase", state -> {
-				}, Authentication.none());
+				}, Authentication.none(), BoltConnectionObservations.NoopBoltObservationProvider.INSTANCE);
 		@SuppressWarnings("unchecked")
 		ArgumentCaptor<List<Message>> messageCaptor = ArgumentCaptor.forClass(List.class);
 		then(boltConnection).should().write(messageCaptor.capture());
@@ -348,7 +354,8 @@ class DefaultTransactionImplTests {
 		var boltConnection = mockBoltConnection();
 		this.transaction = new DefaultTransactionImpl(boltConnection, null, null, NOOP_HANDLER, false, autoCommit,
 				AccessMode.WRITE, Neo4jTransaction.State.READY, "aBeautifulDatabase", state -> {
-				}, Authentication.usernameAndPassword("foo", "bar"));
+				}, Authentication.usernameAndPassword("foo", "bar"),
+				BoltConnectionObservations.NoopBoltObservationProvider.INSTANCE);
 		given(boltConnection.writeAndFlush(any(), anyList(), any()))
 			.willAnswer((Answer<CompletableFuture<Void>>) invocation -> {
 				invocation.<ResponseHandler>getArgument(0).onRollbackSummary(mock(RollbackSummary.class));
@@ -382,7 +389,8 @@ class DefaultTransactionImplTests {
 		var boltConnection = mockBoltConnection();
 		this.transaction = new DefaultTransactionImpl(boltConnection, null, null, NOOP_HANDLER, false, false,
 				AccessMode.WRITE, Neo4jTransaction.State.OPEN_FAILED, "aBeautifulDatabase", state -> {
-				}, Authentication.usernameAndPassword("foo", "bar"));
+				}, Authentication.usernameAndPassword("foo", "bar"),
+				BoltConnectionObservations.NoopBoltObservationProvider.INSTANCE);
 		this.transaction.rollback();
 
 		assertThat(this.transaction.getState()).isEqualTo(Neo4jTransaction.State.FAILED);
@@ -407,7 +415,8 @@ class DefaultTransactionImplTests {
 		var boltConnection = mockBoltConnection();
 		this.transaction = new DefaultTransactionImpl(boltConnection, null, null, NOOP_HANDLER, false, autocommit,
 				AccessMode.WRITE, state, "aBeautifulDatabase", failureState -> {
-				}, Authentication.usernameAndPassword("foo", "bar"));
+				}, Authentication.usernameAndPassword("foo", "bar"),
+				BoltConnectionObservations.NoopBoltObservationProvider.INSTANCE);
 
 		assertThatThrownBy(() -> runner.run(this.transaction)).isExactlyInstanceOf(Neo4jException.class);
 		assertThat(this.transaction.getState()).isEqualTo(state);
@@ -533,7 +542,8 @@ class DefaultTransactionImplTests {
 	void shouldDetermineIsRunnable(Neo4jTransaction.State state) {
 		this.transaction = new DefaultTransactionImpl(mockBoltConnection(), null, null, NOOP_HANDLER, false, true,
 				AccessMode.WRITE, state, "aBeautifulDatabase", failureState -> {
-				}, Authentication.usernameAndPassword("foo", "bar"));
+				}, Authentication.usernameAndPassword("foo", "bar"),
+				BoltConnectionObservations.NoopBoltObservationProvider.INSTANCE);
 
 		var runnable = switch (state) {
 			case NEW, READY -> true;
@@ -548,7 +558,8 @@ class DefaultTransactionImplTests {
 	void shouldDetermineIsOpen(Neo4jTransaction.State state) {
 		this.transaction = new DefaultTransactionImpl(mockBoltConnection(), null, null, NOOP_HANDLER, false, true,
 				AccessMode.WRITE, state, "aBeautifulDatabase", failureState -> {
-				}, Authentication.usernameAndPassword("foo", "bar"));
+				}, Authentication.usernameAndPassword("foo", "bar"),
+				BoltConnectionObservations.NoopBoltObservationProvider.INSTANCE);
 		var open = switch (state) {
 			case NEW, READY, OPEN_FAILED -> true;
 			case FAILED, COMMITTED, ROLLEDBACK -> false;
@@ -564,7 +575,8 @@ class DefaultTransactionImplTests {
 		var fatalExceptionHandler = mock(DefaultTransactionImpl.FatalExceptionHandler.class);
 		this.transaction = new DefaultTransactionImpl(boltConnection, null, null, fatalExceptionHandler, false,
 				autoCommit, AccessMode.WRITE, null, "aBeautifulDatabase", state -> {
-				}, Authentication.usernameAndPassword("foo", "bar"));
+				}, Authentication.usernameAndPassword("foo", "bar"),
+				BoltConnectionObservations.NoopBoltObservationProvider.INSTANCE);
 
 		var query = "query";
 		var parameters = Collections.<String, Object>emptyMap();
@@ -612,7 +624,8 @@ class DefaultTransactionImplTests {
 		var fatalExceptionHandler = mock(DefaultTransactionImpl.FatalExceptionHandler.class);
 		this.transaction = new DefaultTransactionImpl(boltConnection, null, null, fatalExceptionHandler, false,
 				autoCommit, AccessMode.WRITE, null, "aBeautifulDatabase", state -> {
-				}, Authentication.usernameAndPassword("foo", "bar"));
+				}, Authentication.usernameAndPassword("foo", "bar"),
+				BoltConnectionObservations.NoopBoltObservationProvider.INSTANCE);
 
 		var query = "query";
 		var parameters = Collections.<String, Object>emptyMap();
@@ -663,7 +676,8 @@ class DefaultTransactionImplTests {
 
 		this.transaction = new DefaultTransactionImpl(boltConnection, null, null, fatalExceptionHandler, true, true,
 				AccessMode.WRITE, null, "aBeautifulDatabase", state -> {
-				}, Authentication.usernameAndPassword("foo", "bar"));
+				}, Authentication.usernameAndPassword("foo", "bar"),
+				BoltConnectionObservations.NoopBoltObservationProvider.INSTANCE);
 
 		assertThatThrownBy(() -> runner.run(this.transaction)).isExactlyInstanceOf(Neo4jException.class);
 		assertThat(this.transaction.getState()).isEqualTo(Neo4jTransaction.State.FAILED);
@@ -678,7 +692,8 @@ class DefaultTransactionImplTests {
 		var boltConnection = mockBoltConnection();
 		this.transaction = new DefaultTransactionImpl(boltConnection, null, null, NOOP_HANDLER, false, false,
 				AccessMode.WRITE, Neo4jTransaction.State.READY, "aBeautifulDatabase", state -> {
-				}, Authentication.usernameAndPassword("foo", "bar"));
+				}, Authentication.usernameAndPassword("foo", "bar"),
+				BoltConnectionObservations.NoopBoltObservationProvider.INSTANCE);
 
 		var query = "query";
 		var parameters = Collections.<String, Object>emptyMap();

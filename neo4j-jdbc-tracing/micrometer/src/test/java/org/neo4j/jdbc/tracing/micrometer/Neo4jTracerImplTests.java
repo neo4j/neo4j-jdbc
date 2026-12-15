@@ -31,7 +31,7 @@ class Neo4jTracerImplTests {
 	@Test
 	void startShouldWork() {
 
-		var tracer = new Neo4jTracerImpl(new SimpleTracer());
+		var tracer = new Neo4jTracerImpl(new SimpleTracer(), null);
 		var span = tracer.start("test", Map.of("a", "b"));
 		assertThat(span).isNotNull();
 		assertThatNoException().isThrownBy(() -> span.annotate("whatever"));

@@ -71,7 +71,7 @@ import org.neo4j.bolt.connection.BoltConnection;
 import org.neo4j.bolt.connection.exception.BoltConnectionReadTimeoutException;
 import org.neo4j.bolt.connection.exception.BoltFailureException;
 import org.neo4j.bolt.connection.message.Messages;
-import org.neo4j.jdbc.BoltConnectionObservations.NoopObservation;
+import org.neo4j.bolt.connection.observation.ObservationProvider;
 import org.neo4j.jdbc.Neo4jException.GQLError;
 import org.neo4j.jdbc.Neo4jTransaction.State;
 import org.neo4j.jdbc.authn.spi.Authentication;
@@ -177,12 +177,14 @@ final class ConnectionImpl implements Neo4jConnection {
 
 	private final Set<ConnectionListener> listeners = new HashSet<>();
 
+	private final ObservationProvider observationProvider;
+
 	ConnectionImpl(URI databaseUrl, Supplier<Authentication> authenticationSupplier,
 			Function<Authentication, BoltConnection> boltConnectionSupplier, Supplier<List<Translator>> translators,
 			boolean enableSQLTranslation, boolean enableTranslationCaching, boolean rewriteBatchedStatements,
 			boolean rewritePlaceholders, BookmarkManager bookmarkManager, Map<String, Object> transactionMetadata,
 			int relationshipSampleSize, String databaseName, Consumer<Boolean> onClose,
-			List<ConnectionListener> initalListeners) {
+			List<ConnectionListener> initalListeners, ObservationProvider observationProvider) {
 		Objects.requireNonNull(boltConnectionSupplier);
 
 		this.databaseUrl = Objects.requireNonNull(databaseUrl);
@@ -209,6 +211,7 @@ final class ConnectionImpl implements Neo4jConnection {
 		});
 		this.onClose = Objects.requireNonNullElse(onClose, aborted -> {
 		});
+		this.observationProvider = Objects.requireNonNull(observationProvider);
 	}
 
 	void notifyStatementListeners(Class<? extends Statement> type) {
@@ -651,7 +654,8 @@ final class ConnectionImpl implements Neo4jConnection {
 
 		try {
 			var handler = new BasicResponseHandler();
-			var future = this.boltConnection.writeAndFlush(handler, Messages.reset(), NoopObservation.INSTANCE)
+			var future = this.boltConnection
+				.writeAndFlush(handler, Messages.reset(), this.observationProvider.scopedObservation())
 				.thenCompose(ignored -> handler.summaries())
 				.toCompletableFuture();
 			if (timeout > 0) {
@@ -905,7 +909,7 @@ final class ConnectionImpl implements Neo4jConnection {
 				this.autoCommit, getAccessMode(), null, this.databaseName,
 				state -> this.resetNeeded.compareAndSet(false,
 						EnumSet.of(State.FAILED, State.OPEN_FAILED).contains(state)),
-				this.authenticationManager.getOrRefresh());
+				this.authenticationManager.getOrRefresh(), this.observationProvider);
 		return this.transaction;
 	}
 
@@ -924,7 +928,7 @@ final class ConnectionImpl implements Neo4jConnection {
 				this.autoCommit, getAccessMode(), null, this.databaseName,
 				state -> this.metaDataResetNeeded.compareAndSet(false,
 						EnumSet.of(State.FAILED, State.OPEN_FAILED).contains(state)),
-				this.authenticationManager.getOrRefresh());
+				this.authenticationManager.getOrRefresh(), this.observationProvider);
 	}
 
 	private Map<String, Object> getCombinedTransactionMetadata(Map<String, Object> additionalTransactionMetadata)
@@ -1070,7 +1074,11 @@ final class ConnectionImpl implements Neo4jConnection {
 	public void setTracer(Neo4jTracer tracer) {
 		if (tracer != null
 				&& this.listeners.stream().noneMatch(l -> l instanceof Tracing t && t.usingSameTracer(tracer))) {
-			this.addListener(new Tracing(tracer, this));
+			Tracing.SpanLifecycleListener spanLifecycleListener = null;
+			if (this.observationProvider instanceof Tracing.SpanLifecycleListener listener) {
+				spanLifecycleListener = listener;
+			}
+			this.addListener(new Tracing(tracer, this, spanLifecycleListener));
 		}
 	}
 

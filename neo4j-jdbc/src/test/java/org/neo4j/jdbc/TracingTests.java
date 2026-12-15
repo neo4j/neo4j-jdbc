@@ -51,9 +51,9 @@ class TracingTests {
 		var databaseUrl = URI.create(url);
 		var connection = new ConnectionImpl(databaseUrl, Authentication::none, auth -> mock(BoltConnection.class),
 				List::of, false, false, false, false, new NoopBookmarkManagerImpl(), Map.of(), 0, "neo4j", null,
-				List.of());
+				List.of(), BoltConnectionObservations.NoopBoltObservationProvider.INSTANCE);
 
-		var tracing = new Tracing(this.tracer, connection);
+		var tracing = new Tracing(this.tracer, connection, null);
 
 		var defaultTags = tracing.defaultTags();
 		assertThat(defaultTags.get("server.address")).isEqualTo("localhost");

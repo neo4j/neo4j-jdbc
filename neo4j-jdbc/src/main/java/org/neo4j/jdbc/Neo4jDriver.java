@@ -71,7 +71,7 @@ import org.neo4j.bolt.connection.BoltProtocolVersion;
 import org.neo4j.bolt.connection.NotificationConfig;
 import org.neo4j.bolt.connection.SecurityPlan;
 import org.neo4j.bolt.connection.SecurityPlans;
-import org.neo4j.jdbc.BoltConnectionObservations.NoopObservation;
+import org.neo4j.bolt.connection.observation.ObservationProvider;
 import org.neo4j.jdbc.Neo4jException.GQLError;
 import org.neo4j.jdbc.authn.spi.Authentication;
 import org.neo4j.jdbc.authn.spi.AuthenticationSupplierFactory;
@@ -284,7 +284,7 @@ public final class Neo4jDriver implements Neo4jDriverExtensions {
 	private static final BoltProtocolVersion MIN_BOLT_VERSION = new BoltProtocolVersion(5, 1);
 
 	private static final Map<String, Object> BOLT_CONNECTION_OPTIONS = Map.of("eventLoopThreadNamePrefix",
-			"Neo4jJDBCDriverIO", "maxVersion", new BoltProtocolVersion(6, 1));
+			"Neo4jJDBCDriverIO", "maxVersion", new BoltProtocolVersion(6, 2));
 
 	/*
 	 * Register one default instance globally.
@@ -517,25 +517,40 @@ public final class Neo4jDriver implements Neo4jDriverExtensions {
 			}
 		});
 
+		var tracer = tracer();
+		ObservationProvider observationProvider;
+		Tracing.SpanLifecycleListener spanLifecycleListener;
+		if (tracer != null) {
+			var tracingObservationProvider = TracingObservationProvider.of(tracer);
+			observationProvider = tracingObservationProvider;
+			spanLifecycleListener = tracingObservationProvider;
+		}
+		else {
+			observationProvider = BoltConnectionObservations.NoopBoltObservationProvider.INSTANCE;
+			spanLifecycleListener = null;
+		}
+
 		var connection = new ConnectionImpl(targetUrl, finalAuthenticationSupplier,
 				authentication -> establishBoltConnection(driverConfig, userAgent, connectTimeoutMillis, securityPlan,
-						toAuthToken(authentication)),
+						toAuthToken(authentication), observationProvider),
 				getSqlTranslatorSupplier(enableSqlTranslation, driverConfig.rawConfig(), translatorFactoriesSupplier),
 				enableSqlTranslation, enableTranslationCaching, rewriteBatchedStatements, rewritePlaceholders,
 				bookmarkManager, this.transactionMetadata, driverConfig.relationshipSampleSize(), databaseName,
 				aborted -> {
 					var event = new ConnectionClosedEvent(targetUrl, aborted);
 					Events.notify(this.listeners, listener -> listener.onConnectionClosed(event));
-				}, connectionListeners);
+				}, connectionListeners, observationProvider);
 
-		synchronized (this) {
-			if (this.tracer != null) {
-				connection.addListener(new Tracing(this.tracer, connection));
-			}
+		if (tracer != null) {
+			connection.addListener(new Tracing(this.tracer, connection, spanLifecycleListener));
 		}
 
 		Events.notify(this.listeners, listener -> listener.onConnectionOpened(new ConnectionOpenedEvent(targetUrl)));
 		return connection;
+	}
+
+	private synchronized Neo4jTracer tracer() {
+		return this.tracer;
 	}
 
 	Supplier<Authentication> determineAuthenticationSupplier(Supplier<Authentication> authenticationSupplier,
@@ -606,7 +621,8 @@ public final class Neo4jDriver implements Neo4jDriverExtensions {
 	}
 
 	private BoltConnection establishBoltConnection(DriverConfig driverConfig, String userAgent,
-			int connectTimeoutMillis, SecurityPlan securityPlan, AuthToken authToken) {
+			int connectTimeoutMillis, SecurityPlan securityPlan, AuthToken authToken,
+			ObservationProvider observationProvider) {
 
 		var targetUri = URI
 			.create("%s://%s%s".formatted(driverConfig.protocol(), driverConfig.host(), driverConfig.formattedPort()));
@@ -625,14 +641,14 @@ public final class Neo4jDriver implements Neo4jDriverExtensions {
 					.filter(factory -> factory.supports(scheme))
 					.findFirst()
 					.map(factory -> factory.create(BoltAdapters.newLoggingProvider(), BoltAdapters.getValueFactory(),
-							BoltConnectionObservations.NoopBoltObservationProvider.INSTANCE, additionalOptions))
+							observationProvider, additionalOptions))
 					.orElseThrow(() -> new RuntimeException(
 							"Failed to load a connection provider supporting target %s".formatted(targetUri))));
 
 		return connectionProvider
 			.connect(targetUri, null, BoltAdapters.newAgent(ProductVersion.getValue()), userAgent, connectTimeoutMillis,
 					connectTimeoutMillis, securityPlan, authToken, MIN_BOLT_VERSION, NotificationConfig.defaultConfig(),
-					NoopObservation.INSTANCE)
+					observationProvider.scopedObservation())
 			.toCompletableFuture()
 			.join();
 	}

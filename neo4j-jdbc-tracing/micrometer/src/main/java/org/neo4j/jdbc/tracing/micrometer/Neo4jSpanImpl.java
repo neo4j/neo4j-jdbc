@@ -18,6 +18,9 @@
  */
 package org.neo4j.jdbc.tracing.micrometer;
 
+import java.util.Map;
+import java.util.Objects;
+
 import io.micrometer.tracing.Span;
 import io.micrometer.tracing.Tracer;
 import org.neo4j.jdbc.tracing.Neo4jSpan;
@@ -28,20 +31,47 @@ final class Neo4jSpanImpl implements Neo4jSpan {
 
 	private final Tracer.SpanInScope scope;
 
-	Neo4jSpanImpl(Span span, Tracer.SpanInScope scope) {
+	private final String spanId;
+
+	Neo4jSpanImpl(Span span, Tracer.SpanInScope scope, String spanId) {
 		this.span = span;
 		this.scope = scope;
+		this.spanId = Objects.requireNonNull(spanId);
+	}
+
+	@Override
+	public void error(Throwable throwable) {
+		this.span.error(throwable);
+	}
+
+	@Override
+	public void end(Map<String, String> tags) {
+		if (tags != null) {
+			tags.forEach(this.span::tag);
+		}
+		if (this.scope != null) {
+			this.scope.close();
+		}
+		this.span.end();
 	}
 
 	@Override
 	public void end() {
-		this.scope.close();
-		this.span.end();
+		end(null);
+	}
+
+	@Override
+	public String spanId() {
+		return this.spanId;
 	}
 
 	@Override
 	public void annotate(String name) {
 		this.span.event(name);
+	}
+
+	Span span() {
+		return this.span;
 	}
 
 }
