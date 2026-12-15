@@ -32,13 +32,12 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
 
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.resttestclient.TestRestTemplate;
-import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureTestRestTemplate;
+import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
 import org.springframework.core.ParameterizedTypeReference;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.RequestEntity;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.client.RestTestClient;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -47,7 +46,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)
 @Testcontainers(disabledWithoutDocker = true)
-@AutoConfigureTestRestTemplate
+@AutoConfigureRestTestClient
 abstract class AbstractTracing {
 
 	@Container
@@ -56,9 +55,9 @@ abstract class AbstractTracing {
 		.withReuse(true);
 
 	@Test
-	void movieControllerShouldWork(@Autowired TestRestTemplate restTemplate, @Autowired Tracer tracer) {
+	void movieControllerShouldWork(@Autowired RestTestClient client, @Autowired Tracer tracer) {
 
-		restTemplate.delete("/movies");
+		client.delete().uri("/movies").exchange().expectStatus().is2xxSuccessful();
 		TracerAssert.assertThat((SimpleTracer) tracer)
 			.reportedSpans()
 			.anyMatch(span -> "neo4j.jdbc execute".equals(span.getName())
@@ -69,9 +68,13 @@ abstract class AbstractTracing {
 
 		for (int i = 0; i < 5; ++i) {
 			var title = "Movie " + i;
-			var movieCreateOrUpdatedResponse = restTemplate
-				.exchange(RequestEntity.post("/movies").body(title, String.class), Movie.class);
-			assertThat(movieCreateOrUpdatedResponse.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+			client.post()
+				.uri("/movies")
+				.contentType(MediaType.TEXT_PLAIN)
+				.body(title)
+				.exchange()
+				.expectStatus()
+				.isCreated();
 		}
 		TracerAssert.assertThat((SimpleTracer) tracer)
 			.reportedSpans()
@@ -80,9 +83,15 @@ abstract class AbstractTracing {
 						.equals(span.getTags().get("db.query.text")))
 			.hasSize(5);
 
-		var moviesResponse = restTemplate.exchange(RequestEntity.get("/movies").build(), listOfMoviesType);
-		assertThat(moviesResponse.getStatusCode()).isEqualTo(HttpStatus.OK);
-		assertThat(moviesResponse.getBody()).hasSize(5);
+		var movies = client.get()
+			.uri("/movies")
+			.exchange()
+			.expectStatus()
+			.isOk()
+			.expectBody(listOfMoviesType)
+			.returnResult()
+			.getResponseBody();
+		assertThat(movies).hasSize(5);
 
 		TracerAssert.assertThat((SimpleTracer) tracer)
 			.reportedSpans()

@@ -28,17 +28,17 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.jackson.autoconfigure.JsonMapperBuilderCustomizer;
 import org.springframework.boot.micrometer.metrics.actuate.endpoint.MetricsEndpoint;
-import org.springframework.boot.resttestclient.TestRestTemplate;
-import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureTestRestTemplate;
+import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.ParameterizedTypeReference;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.RequestEntity;
+import org.springframework.http.MediaType;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.web.servlet.client.RestTestClient;
+import org.springframework.test.web.servlet.client.StatusAssertions;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -47,7 +47,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)
 @Import(Neo4jTestConfig.class)
-@AutoConfigureTestRestTemplate
+@AutoConfigureRestTestClient
 @TestPropertySource(properties = { "management.endpoints.jackson.isolated-json-mapper=false" })
 public class ApplicationIT {
 
@@ -57,63 +57,75 @@ public class ApplicationIT {
 	}
 
 	@Test
-	void movieControllerShouldWork(@Autowired TestRestTemplate restTemplate) {
+	void movieControllerShouldWork(@Autowired RestTestClient client) {
 
 		var listOfMoviesType = new ParameterizedTypeReference<List<Movie>>() {
 		};
 
-		var stringMapType = new ParameterizedTypeReference<Map<String, String>>() {
-		};
-
-		var moviesResponse = restTemplate.exchange(RequestEntity.get("/movies").build(), listOfMoviesType);
-		assertThat(moviesResponse.getStatusCode()).isEqualTo(HttpStatus.OK);
-		assertThat(moviesResponse.getBody()).isEmpty();
+		var movies = client.get()
+			.uri("/movies")
+			.exchange()
+			.expectStatus()
+			.isOk()
+			.expectBody(listOfMoviesType)
+			.returnResult()
+			.getResponseBody();
+		assertThat(movies).isEmpty();
 
 		var title = "Alita: Battle Angel";
-		var movieCreateOrUpdatedResponse = restTemplate
-			.exchange(RequestEntity.post("/movies").body(title, String.class), Movie.class);
-		assertThat(movieCreateOrUpdatedResponse.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+		createMovie(client, title).isCreated();
+		createMovie(client, title).isOk();
 
-		movieCreateOrUpdatedResponse = restTemplate.exchange(RequestEntity.post("/movies").body(title, String.class),
-				Movie.class);
-		assertThat(movieCreateOrUpdatedResponse.getStatusCode()).isEqualTo(HttpStatus.OK);
+		movies = client.get()
+			.uri("/movies")
+			.exchange()
+			.expectStatus()
+			.isOk()
+			.expectBody(listOfMoviesType)
+			.returnResult()
+			.getResponseBody();
+		assertThat(movies).containsExactly(new Movie(title));
 
-		moviesResponse = restTemplate.exchange(RequestEntity.get("/movies").build(), listOfMoviesType);
-		assertThat(moviesResponse.getStatusCode()).isEqualTo(HttpStatus.OK);
-		assertThat(moviesResponse.getBody()).containsExactly(new Movie(title));
-
-		var metrics = restTemplate.getForObject("/actuator/metrics/org.neo4j.jdbc.connections",
-				MetricsEndpoint.MetricDescriptor.class);
+		var metrics = getMetrics(client, "/actuator/metrics/org.neo4j.jdbc.connections");
 		assertThat(metrics.getMeasurements()).hasSize(1);
 		assertThat(metrics.getMeasurements().get(0).getValue()).isGreaterThanOrEqualTo(6.0);
 
-		metrics = restTemplate.getForObject("/actuator/metrics/org.neo4j.jdbc.cached-translations",
-				MetricsEndpoint.MetricDescriptor.class);
+		metrics = getMetrics(client, "/actuator/metrics/org.neo4j.jdbc.cached-translations");
 		assertThat(metrics.getMeasurements()).hasSize(1);
 		assertThat(metrics.getMeasurements().get(0).getValue()).isGreaterThanOrEqualTo(2);
 
-		metrics = restTemplate.getForObject("/actuator/metrics/org.neo4j.jdbc.statements",
-				MetricsEndpoint.MetricDescriptor.class);
+		metrics = getMetrics(client, "/actuator/metrics/org.neo4j.jdbc.statements");
 		assertThat(metrics.getMeasurements()).hasSize(1);
 		assertThat(metrics.getMeasurements().get(0).getValue()).isZero();
 
-		var response = restTemplate.exchange(RequestEntity.get("/movies?fail=true").build(), stringMapType);
-		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+		client.get().uri("/movies?fail=true").exchange().expectStatus().is5xxServerError();
 
-		metrics = restTemplate.getForObject("/actuator/metrics/org.neo4j.jdbc.queries?tag=state:successful",
-				MetricsEndpoint.MetricDescriptor.class);
+		metrics = getMetrics(client, "/actuator/metrics/org.neo4j.jdbc.queries?tag=state:successful");
 		assertThat(metrics.getMeasurements()).hasSize(3);
 		assertThat(metrics.getMeasurements().get(0).getValue()).isEqualTo(5);
 
-		metrics = restTemplate.getForObject("/actuator/metrics/org.neo4j.jdbc.queries?tag=state:failed",
-				MetricsEndpoint.MetricDescriptor.class);
+		metrics = getMetrics(client, "/actuator/metrics/org.neo4j.jdbc.queries?tag=state:failed");
 		assertThat(metrics.getMeasurements()).hasSize(3);
 		assertThat(metrics.getMeasurements().get(0).getValue()).isEqualTo(1);
 
-		metrics = restTemplate.getForObject("/actuator/metrics/org.neo4j.jdbc.queries",
-				MetricsEndpoint.MetricDescriptor.class);
+		metrics = getMetrics(client, "/actuator/metrics/org.neo4j.jdbc.queries");
 		assertThat(metrics.getMeasurements()).hasSize(3);
 		assertThat(metrics.getMeasurements().get(0).getValue()).isEqualTo(6);
+	}
+
+	private static StatusAssertions createMovie(RestTestClient client, String title) {
+		return client.post().uri("/movies").contentType(MediaType.TEXT_PLAIN).body(title).exchange().expectStatus();
+	}
+
+	private static MetricsEndpoint.MetricDescriptor getMetrics(RestTestClient client, String uri) {
+		return client.get()
+			.uri(uri)
+			.exchange()
+			.expectStatus()
+			.isOk()
+			.expectBody(MetricsEndpoint.MetricDescriptor.class)
+			.returnResult()
+			.getResponseBody();
 	}
 
 	@TestConfiguration
