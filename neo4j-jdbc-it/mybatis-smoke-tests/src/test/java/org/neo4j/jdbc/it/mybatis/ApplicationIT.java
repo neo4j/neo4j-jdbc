@@ -26,14 +26,14 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.resttestclient.TestRestTemplate;
-import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureTestRestTemplate;
+import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.ParameterizedTypeReference;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.RequestEntity;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.client.RestTestClient;
+import org.springframework.test.web.servlet.client.StatusAssertions;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -42,7 +42,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)
 @Import(Neo4jTestConfig.class)
-@AutoConfigureTestRestTemplate
+@AutoConfigureRestTestClient
 public class ApplicationIT {
 
 	@BeforeAll
@@ -51,27 +51,38 @@ public class ApplicationIT {
 	}
 
 	@Test
-	void movieControllerShouldWork(@Autowired TestRestTemplate restTemplate) {
+	void movieControllerShouldWork(@Autowired RestTestClient client) {
 
 		var listOfMoviesType = new ParameterizedTypeReference<List<Movie>>() {
 		};
 
-		var moviesResponse = restTemplate.exchange(RequestEntity.get("/movies").build(), listOfMoviesType);
-		assertThat(moviesResponse.getStatusCode()).isEqualTo(HttpStatus.OK);
-		assertThat(moviesResponse.getBody()).isEmpty();
+		var movies = client.get()
+			.uri("/movies")
+			.exchange()
+			.expectStatus()
+			.isOk()
+			.expectBody(listOfMoviesType)
+			.returnResult()
+			.getResponseBody();
+		assertThat(movies).isEmpty();
 
 		var title = "Alita: Battle Angel";
-		var movieCreateOrUpdatedResponse = restTemplate
-			.exchange(RequestEntity.post("/movies").body(title, String.class), Movie.class);
-		assertThat(movieCreateOrUpdatedResponse.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+		createMovie(client, title).isCreated();
+		createMovie(client, title).isOk();
 
-		movieCreateOrUpdatedResponse = restTemplate.exchange(RequestEntity.post("/movies").body(title, String.class),
-				Movie.class);
-		assertThat(movieCreateOrUpdatedResponse.getStatusCode()).isEqualTo(HttpStatus.OK);
+		movies = client.get()
+			.uri("/movies")
+			.exchange()
+			.expectStatus()
+			.isOk()
+			.expectBody(listOfMoviesType)
+			.returnResult()
+			.getResponseBody();
+		assertThat(movies).containsExactly(new Movie(title, new BigDecimal("123.5")));
+	}
 
-		moviesResponse = restTemplate.exchange(RequestEntity.get("/movies").build(), listOfMoviesType);
-		assertThat(moviesResponse.getStatusCode()).isEqualTo(HttpStatus.OK);
-		assertThat(moviesResponse.getBody()).containsExactly(new Movie(title, new BigDecimal("123.5")));
+	private static StatusAssertions createMovie(RestTestClient client, String title) {
+		return client.post().uri("/movies").contentType(MediaType.TEXT_PLAIN).body(title).exchange().expectStatus();
 	}
 
 }
