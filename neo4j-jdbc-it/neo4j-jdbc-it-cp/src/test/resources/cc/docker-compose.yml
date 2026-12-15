@@ -17,108 +17,67 @@
 # limitations under the License.
 #
 
-version: '3.8'
+# A cluster of three primaries and one secondary. The whole configuration is passed as environment variables, so that
+# no configuration file needs to be mounted and no shell commands need to be evaluated (which would require
+# EXTENDED_CONF=yes and in turn a configuration file that is not readable by others).
+# NEO4J_IMAGE must be a calendar versioned (2025.01 or later) enterprise image, as the discovery settings have been
+# renamed with that version. ClusterIT passes the image used by all other integration tests if it is one.
 
-# Custom top-level network
+x-neo4j-common: &neo4j-common
+  image: "${NEO4J_IMAGE:-neo4j:2026.07.1-enterprise}"
+  networks:
+    - neo4j-internal
+  environment: &neo4j-environment
+    NEO4J_ACCEPT_LICENSE_AGREEMENT: "yes"
+    NEO4J_AUTH: "neo4j/verysecret"
+    NEO4J_server_memory_pagecache_size: "100M"
+    NEO4J_server_memory_heap_initial__size: "100M"
+    # A server only bootstraps the cluster if it finds its own advertised cluster address among the resolved
+    # endpoints, therefore the members are listed with exactly the addresses they advertise
+    NEO4J_dbms_cluster_discovery_resolver__type: "LIST"
+    NEO4J_dbms_cluster_endpoints: "server1:6000,server2:6000,server3:6000,server4:6000"
+    NEO4J_dbms_routing_enabled: "true"
+    NEO4J_dbms_routing_default__router: "SERVER"
+    NEO4J_initial_server_mode__constraint: "PRIMARY"
+
 networks:
   neo4j-internal:
 
 services:
 
   server1:
-    # Docker image to be used
-    image: "neo4j:5.13-enterprise"
-
-    # Hostname
+    <<: *neo4j-common
     hostname: server1
-
-    # Service-level network, which specifies the networks, from the list of the top-level networks (in this case only neo4j-internal), that the server will connect to.
-    # Adds a network alias (used in neo4j.conf when configuring the discovery members)
-    networks:
-      neo4j-internal:
-        aliases:
-          - neo4j-network
-
-    # Uncomment the volumes to be mounted to make them accessible from outside the container.
-    volumes:
-      - ./neo4j.conf:/conf/neo4j.conf # This is the main configuration file.
-
-    # Passes the following environment variables to the container
     environment:
-      - NEO4J_ACCEPT_LICENSE_AGREEMENT=yes
-      - NEO4J_AUTH=neo4j/verysecret
-      - EXTENDED_CONF=yes
-      - NEO4J_EDITION=docker_compose
-      - NEO4J_initial_server_mode__constraint=PRIMARY
-
-    # Simple check testing whether the port 7474 is opened.
-    # If so, the instance running inside the container is considered as "healthy".
-    # This status can be checked using the "docker ps" command.
-    healthcheck:
-      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider localhost:7474 || exit 1"]
-    # Set up the user
-    user: ${USER_ID}:${GROUP_ID}
-
-    # The ports that will be accessible from outside the container - HTTP (7474) and Bolt (7687).
-    # Uncomment if you use this file outside TC
-    ports:
-      - "7474:7474"
-      - "7687:7687"
+      <<: *neo4j-environment
+      NEO4J_server_cluster_advertised__address: "server1:6000"
+      NEO4J_server_cluster_raft_advertised__address: "server1:7000"
+      NEO4J_server_routing_advertised__address: "server1:7688"
 
   server2:
-    image: "neo4j:5.13-enterprise"
+    <<: *neo4j-common
     hostname: server2
-    networks:
-      neo4j-internal:
-        aliases:
-          - neo4j-network
-    volumes:
-      - ./neo4j.conf:/conf/neo4j.conf
     environment:
-      - NEO4J_ACCEPT_LICENSE_AGREEMENT=yes
-      - NEO4J_AUTH=neo4j/verysecret
-      - EXTENDED_CONF=yes
-      - NEO4J_EDITION=docker_compose
-      - NEO4J_initial_server_mode__constraint=PRIMARY
-    healthcheck:
-      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider localhost:7474 || exit 1"]
-    user: ${USER_ID}:${GROUP_ID}
+      <<: *neo4j-environment
+      NEO4J_server_cluster_advertised__address: "server2:6000"
+      NEO4J_server_cluster_raft_advertised__address: "server2:7000"
+      NEO4J_server_routing_advertised__address: "server2:7688"
 
   server3:
-    image: "neo4j:5.13-enterprise"
+    <<: *neo4j-common
     hostname: server3
-    networks:
-      neo4j-internal:
-        aliases:
-          - neo4j-network
-    volumes:
-      - ./neo4j.conf:/conf/neo4j.conf
     environment:
-      - NEO4J_ACCEPT_LICENSE_AGREEMENT=yes
-      - NEO4J_AUTH=neo4j/verysecret
-      - EXTENDED_CONF=yes
-      - NEO4J_EDITION=docker_compose
-      - NEO4J_initial_server_mode__constraint=PRIMARY
-    healthcheck:
-      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider localhost:7474 || exit 1"]
-    user: ${USER_ID}:${GROUP_ID}
+      <<: *neo4j-environment
+      NEO4J_server_cluster_advertised__address: "server3:6000"
+      NEO4J_server_cluster_raft_advertised__address: "server3:7000"
+      NEO4J_server_routing_advertised__address: "server3:7688"
 
   server4:
-    image: "neo4j:5.13-enterprise"
+    <<: *neo4j-common
     hostname: server4
-    networks:
-      neo4j-internal:
-        aliases:
-          - neo4j-network
-    volumes:
-      - ./neo4j.conf:/conf/neo4j.conf
     environment:
-      - NEO4J_ACCEPT_LICENSE_AGREEMENT=yes
-      - NEO4J_AUTH=neo4j/verysecret
-      - EXTENDED_CONF=yes
-      - NEO4J_EDITION=docker_compose
-      - NEO4J_initial_server_mode__constraint=SECONDARY
-    healthcheck:
-      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider localhost:7474 || exit 1"]
-    user: ${USER_ID}:${GROUP_ID}
-    
+      <<: *neo4j-environment
+      NEO4J_server_cluster_advertised__address: "server4:6000"
+      NEO4J_server_cluster_raft_advertised__address: "server4:7000"
+      NEO4J_server_routing_advertised__address: "server4:7688"
+      NEO4J_initial_server_mode__constraint: "SECONDARY"

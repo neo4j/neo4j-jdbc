@@ -23,6 +23,7 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Properties;
@@ -31,7 +32,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.stream.IntStream;
 
-import com.sun.security.auth.module.UnixSystem;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -59,13 +59,19 @@ class ClusterIT {
 	static final String USERNAME = "neo4j";
 	static final String PASSWORD = "verysecret";
 
-	protected static final UnixSystem unixSystem = new UnixSystem();
+	/**
+	 * Number of servers in the cluster, the last one being a secondary.
+	 */
+	static final int NUM_SERVERS = 4;
 
 	@SuppressWarnings("resource")
 	@Container
 	protected static final ComposeContainer neo4jCluster = new ComposeContainer(
 			new File("src/test/resources/cc/docker-compose.yml"))
-		.withEnv(Map.of("USER_ID", Long.toString(unixSystem.getUid()), "GROUP_ID", Long.toString(unixSystem.getGid())))
+		.withEnv(getClusterEnvironment())
+		// Testcontainers can't resolve the image variable when pre-fetching images,
+		// Docker Compose pulls missing images anyway
+		.withPull(false)
 		.withExposedService("server1", 7687, Wait.forListeningPort().withStartupTimeout(Duration.ofMinutes(5)))
 		.withExposedService("server2", 7687, Wait.forListeningPort().withStartupTimeout(Duration.ofMinutes(5)))
 		.withExposedService("server3", 7687, Wait.forListeningPort().withStartupTimeout(Duration.ofMinutes(5)))
@@ -73,37 +79,32 @@ class ClusterIT {
 
 	@BeforeAll
 	@SuppressWarnings("squid:S2925") // Keeps me waiting on the phone…
-	static void clearData() throws SQLException {
+	static void waitForClusterAndClearData() throws SQLException, InterruptedException {
 
-		var wait = Duration.ofSeconds(5);
-		var currentWait = wait.toMillis();
-		var n = 0;
-		do {
-			++n;
-			try (var stmt = getClusterConnection(true).createStatement()) {
-				stmt.execute("""
-						MATCH (n)
-						CALL {
-							WITH n DETACH DELETE n
-						} IN TRANSACTIONS OF 1000 ROWs""");
-				break;
-			}
-			catch (SQLException caught) {
-				if (n > 10) {
-					throw caught;
+		// Bolt being available on all servers does not mean that the cluster is ready:
+		// Directly after the start, a server might not know the leader of the default
+		// database yet and therefore can't route writes to it. Hence, all servers are
+		// asked to clear the data, until all of them succeeded.
+		var deadline = System.nanoTime() + Duration.ofMinutes(2).toNanos();
+		for (var i = 1; i <= NUM_SERVERS; ++i) {
+			var server = "server" + i;
+			while (true) {
+				try (var connection = getConnection(server); var stmt = connection.createStatement()) {
+					stmt.execute("""
+							MATCH (n)
+							CALL {
+								WITH n DETACH DELETE n
+							} IN TRANSACTIONS OF 1000 ROWS""");
+					break;
 				}
-				if (caught.getCause().getMessage().startsWith("org.neo4j.kernel.availability.UnavailableException")) {
-					try {
-						Thread.sleep(currentWait);
-						currentWait = (long) (wait.toMillis() * Math.pow(1.1, n));
+				catch (SQLException ex) {
+					if (System.nanoTime() > deadline) {
+						throw ex;
 					}
-					catch (InterruptedException ex) {
-						throw new RuntimeException(ex);
-					}
+					Thread.sleep(Duration.ofSeconds(1).toMillis());
 				}
 			}
 		}
-		while (true);
 	}
 
 	@Test
@@ -138,9 +139,29 @@ class ClusterIT {
 
 	}
 
+	/**
+	 * The configuration in the compose file requires a calendar versioned Neo4j image, so
+	 * the image used for all other integration tests is only used for the cluster, too,
+	 * if it is one. Otherwise, the default image of the compose file is used.
+	 * @return the environment for the compose file
+	 */
+	static Map<String, String> getClusterEnvironment() {
+
+		var environment = new HashMap<String, String>();
+		var image = System.getProperty("neo4j-jdbc.default-neo4j-image");
+		if (image != null && image.startsWith("neo4j:20")) {
+			environment.put("NEO4J_IMAGE", image.contains("-enterprise") ? image : image + "-enterprise");
+		}
+		return environment;
+	}
+
 	static Connection getClusterConnection(boolean rw) throws SQLException {
 
-		var server = "server" + ThreadLocalRandom.current().nextInt(1, rw ? 4 : 5);
+		return getConnection("server" + ThreadLocalRandom.current().nextInt(1, rw ? NUM_SERVERS : NUM_SERVERS + 1));
+	}
+
+	static Connection getConnection(String server) throws SQLException {
+
 		var url = "jdbc:neo4j://%s:%d".formatted("localhost", neo4jCluster.getServicePort(server, 7687));
 		var driver = DriverManager.getDriver(url);
 		var properties = new Properties();
