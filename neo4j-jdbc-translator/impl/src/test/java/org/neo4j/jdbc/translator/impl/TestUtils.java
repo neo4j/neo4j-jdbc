@@ -121,7 +121,7 @@ final class TestUtils {
 	static List<TestData> getTestData(Path path) {
 		try (var asciidoctor = Asciidoctor.Factory.create()) {
 			var collector = new TestDataExtractor();
-			asciidoctor.javaExtensionRegistry().treeprocessor(collector);
+			asciidoctor.getExtensionRegistry().treeprocessor(collector);
 
 			var content = Files.readString(path);
 			asciidoctor.load(content, Options.builder().build());
