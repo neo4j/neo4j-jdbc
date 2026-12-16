@@ -43,11 +43,11 @@ public interface Neo4jTracer {
 	Neo4jSpan start(String name, Map<String, String> tags);
 
 	/**
-	 * Starts a new CLIENT kind span with without making putting it in scope. If there's
-	 * already an ongoing span in the same thread, it shall start the new span as a child
-	 * of the ongoing one. Use {@link #withSpan(Neo4jSpan)} to explicitly make it current
-	 * when needed. This method is intended for asynchronous operations where span
-	 * creation and completion may happen on different threads.
+	 * Starts a new CLIENT kind span without putting it in scope. If there's already an
+	 * ongoing span in the same thread, it shall start the new span as a child of the
+	 * ongoing one. Use {@link #withSpan(Neo4jSpan)} to explicitly make it current when
+	 * needed. This method is intended for asynchronous operations where span creation and
+	 * completion may happen on different threads.
 	 * @param name the name of the span to start
 	 * @param tags optional list of tags, should be {@literal null} safe
 	 * @param setter the setter accepting Trace Context propagation, only
