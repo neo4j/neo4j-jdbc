@@ -177,21 +177,21 @@ final class ConnectionImpl implements Neo4jConnection {
 
 	private final Set<ConnectionListener> listeners = new HashSet<>();
 
-	private final ObservationProvider observationProvider;
+	private volatile ObservationProvider observationProvider;
 
 	ConnectionImpl(URI databaseUrl, Supplier<Authentication> authenticationSupplier,
 			Function<Authentication, BoltConnection> boltConnectionSupplier, Supplier<List<Translator>> translators,
 			boolean enableSQLTranslation, boolean enableTranslationCaching, boolean rewriteBatchedStatements,
 			boolean rewritePlaceholders, BookmarkManager bookmarkManager, Map<String, Object> transactionMetadata,
 			int relationshipSampleSize, String databaseName, Consumer<Boolean> onClose,
-			List<ConnectionListener> initalListeners, ObservationProvider observationProvider) {
+			List<ConnectionListener> initialListeners) {
 		Objects.requireNonNull(boltConnectionSupplier);
 
 		this.databaseUrl = Objects.requireNonNull(databaseUrl);
 		this.authenticationManager = new DefaultAuthenticationManagerImpl(this.databaseUrl, authenticationSupplier,
 				Clock.systemUTC(), Duration.ofSeconds(0));
 		// Must happen before the initial opening below, so that this is tracked, too
-		initalListeners.forEach(this::addListener);
+		initialListeners.forEach(this::addListener);
 
 		this.boltConnection = boltConnectionSupplier.apply(this.authenticationManager.getOrRefresh());
 		this.boltConnectionForMetaData = Lazy
@@ -211,7 +211,7 @@ final class ConnectionImpl implements Neo4jConnection {
 		});
 		this.onClose = Objects.requireNonNullElse(onClose, aborted -> {
 		});
-		this.observationProvider = Objects.requireNonNull(observationProvider);
+		this.observationProvider = BoltConnectionObservations.NoopBoltObservationProvider.INSTANCE;
 	}
 
 	void notifyStatementListeners(Class<? extends Statement> type) {
@@ -1074,11 +1074,11 @@ final class ConnectionImpl implements Neo4jConnection {
 	public void setTracer(Neo4jTracer tracer) {
 		if (tracer != null
 				&& this.listeners.stream().noneMatch(l -> l instanceof Tracing t && t.usingSameTracer(tracer))) {
-			Tracing.SpanLifecycleListener spanLifecycleListener = null;
-			if (this.observationProvider instanceof Tracing.SpanLifecycleListener listener) {
-				spanLifecycleListener = listener;
+			synchronized (this) {
+				var tracingObservationProvider = TracingObservationProvider.of(tracer);
+				this.observationProvider = tracingObservationProvider;
+				this.addListener(new Tracing(tracer, this, tracingObservationProvider));
 			}
-			this.addListener(new Tracing(tracer, this, spanLifecycleListener));
 		}
 	}
 

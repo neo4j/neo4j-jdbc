@@ -155,8 +155,7 @@ class ConnectionImplTests {
 		given(translator.translate(eq(sql), any(DatabaseMetaData.class))).willReturn(expectedNativeSql);
 		var connection = new ConnectionImpl(URI.create("jdbc:neo4j://localhost"), Authentication::none,
 				auth -> mock(BoltConnection.class), () -> List.of(translator), false, true, false, false,
-				new NoopBookmarkManagerImpl(), Map.of(), 23, "aBeautifulDatabase", null, List.of(),
-				BoltConnectionObservations.NoopBoltObservationProvider.INSTANCE);
+				new NoopBookmarkManagerImpl(), Map.of(), 23, "aBeautifulDatabase", null, List.of());
 
 		var nativeSQL = connection.nativeSQL(sql);
 
@@ -869,7 +868,7 @@ class ConnectionImplTests {
 	ConnectionImpl makeConnection(BoltConnection boltConnection, Supplier<List<Translator>> translators) {
 		return new ConnectionImpl(URI.create("jdbc:neo4j://localhost"), Authentication::none, auth -> boltConnection,
 				translators, false, false, true, false, new NoopBookmarkManagerImpl(), Map.of(), 23,
-				"aBeautifulDatabase", null, List.of(), BoltConnectionObservations.NoopBoltObservationProvider.INSTANCE);
+				"aBeautifulDatabase", null, List.of());
 
 	}
 

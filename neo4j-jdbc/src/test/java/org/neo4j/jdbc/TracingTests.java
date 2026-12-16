@@ -51,7 +51,7 @@ class TracingTests {
 		var databaseUrl = URI.create(url);
 		var connection = new ConnectionImpl(databaseUrl, Authentication::none, auth -> mock(BoltConnection.class),
 				List::of, false, false, false, false, new NoopBookmarkManagerImpl(), Map.of(), 0, "neo4j", null,
-				List.of(), BoltConnectionObservations.NoopBoltObservationProvider.INSTANCE);
+				List.of());
 
 		var tracing = new Tracing(this.tracer, connection, null);
 
