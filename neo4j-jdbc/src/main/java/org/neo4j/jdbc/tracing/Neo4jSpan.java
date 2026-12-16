@@ -36,7 +36,9 @@ public interface Neo4jSpan {
 	 * @return the span id
 	 * @since 6.17.0
 	 */
-	String spanId();
+	default String spanId() {
+		return null;
+	}
 
 	/**
 	 * Annotates a point in time on this span.

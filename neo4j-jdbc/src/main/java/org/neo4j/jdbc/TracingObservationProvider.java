@@ -158,7 +158,7 @@ final class TracingObservationProvider implements ObservationProvider, Tracing.S
 	}
 
 	private synchronized boolean isManagedSpan(String spanId) {
-		return !spanId.isEmpty() && this.managedSpanIds.contains(spanId);
+		return !(spanId == null || spanId.isBlank()) && this.managedSpanIds.contains(spanId);
 	}
 
 }

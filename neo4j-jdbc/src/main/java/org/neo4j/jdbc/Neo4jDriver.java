@@ -434,7 +434,7 @@ public final class Neo4jDriver implements Neo4jDriverExtensions {
 
 	private final List<BoltConnectionProviderFactory> boltConnectionProviderFactories;
 
-	private final Map<String, BoltConnectionProvider> providerCache = new ConcurrentHashMap<>();
+	private final Map<SchemaAndObservationProviderHash, BoltConnectionProvider> providerCache = new ConcurrentHashMap<>();
 
 	private final Lazy<List<TranslatorFactory>> sqlTranslatorFactories = Lazy
 		.of(() -> this.loadServices(TranslatorFactory.class));
@@ -517,36 +517,39 @@ public final class Neo4jDriver implements Neo4jDriverExtensions {
 			}
 		});
 
-		var tracer = tracer();
-		ObservationProvider observationProvider;
-		Tracing.SpanLifecycleListener spanLifecycleListener;
-		if (tracer != null) {
-			var tracingObservationProvider = TracingObservationProvider.of(tracer);
-			observationProvider = tracingObservationProvider;
-			spanLifecycleListener = tracingObservationProvider;
-		}
-		else {
-			observationProvider = BoltConnectionObservations.NoopBoltObservationProvider.INSTANCE;
-			spanLifecycleListener = null;
-		}
+		synchronized (this) {
+			ObservationProvider observationProvider;
+			Tracing.SpanLifecycleListener spanLifecycleListener;
+			if (this.tracer != null) {
+				var tracingObservationProvider = TracingObservationProvider.of(this.tracer);
+				observationProvider = tracingObservationProvider;
+				spanLifecycleListener = tracingObservationProvider;
+			}
+			else {
+				observationProvider = BoltConnectionObservations.NoopBoltObservationProvider.INSTANCE;
+				spanLifecycleListener = null;
+			}
 
-		var connection = new ConnectionImpl(targetUrl, finalAuthenticationSupplier,
-				authentication -> establishBoltConnection(driverConfig, userAgent, connectTimeoutMillis, securityPlan,
-						toAuthToken(authentication), observationProvider),
-				getSqlTranslatorSupplier(enableSqlTranslation, driverConfig.rawConfig(), translatorFactoriesSupplier),
-				enableSqlTranslation, enableTranslationCaching, rewriteBatchedStatements, rewritePlaceholders,
-				bookmarkManager, this.transactionMetadata, driverConfig.relationshipSampleSize(), databaseName,
-				aborted -> {
-					var event = new ConnectionClosedEvent(targetUrl, aborted);
-					Events.notify(this.listeners, listener -> listener.onConnectionClosed(event));
-				}, connectionListeners, observationProvider);
+			var connection = new ConnectionImpl(targetUrl, finalAuthenticationSupplier,
+					authentication -> establishBoltConnection(driverConfig, userAgent, connectTimeoutMillis,
+							securityPlan, toAuthToken(authentication), observationProvider),
+					getSqlTranslatorSupplier(enableSqlTranslation, driverConfig.rawConfig(),
+							translatorFactoriesSupplier),
+					enableSqlTranslation, enableTranslationCaching, rewriteBatchedStatements, rewritePlaceholders,
+					bookmarkManager, this.transactionMetadata, driverConfig.relationshipSampleSize(), databaseName,
+					aborted -> {
+						var event = new ConnectionClosedEvent(targetUrl, aborted);
+						Events.notify(this.listeners, listener -> listener.onConnectionClosed(event));
+					}, connectionListeners, observationProvider);
 
-		if (tracer != null) {
-			connection.addListener(new Tracing(this.tracer, connection, spanLifecycleListener));
+			if (this.tracer != null) {
+				connection.addListener(new Tracing(this.tracer, connection, spanLifecycleListener));
+			}
+
+			Events.notify(this.listeners,
+					listener -> listener.onConnectionOpened(new ConnectionOpenedEvent(targetUrl)));
+			return connection;
 		}
-
-		Events.notify(this.listeners, listener -> listener.onConnectionOpened(new ConnectionOpenedEvent(targetUrl)));
-		return connection;
 	}
 
 	private synchronized Neo4jTracer tracer() {
@@ -636,9 +639,10 @@ public final class Neo4jDriver implements Neo4jDriverExtensions {
 			additionalOptions.put("enableFastOpen", driverConfig.tryTcpFastOpen());
 		}
 
-		var connectionProvider = this.providerCache.computeIfAbsent(targetUri.getScheme(),
-				scheme -> this.boltConnectionProviderFactories.stream()
-					.filter(factory -> factory.supports(scheme))
+		var connectionProvider = this.providerCache.computeIfAbsent(
+				new SchemaAndObservationProviderHash(targetUri.getScheme(), Objects.hash(observationProvider)),
+				key -> this.boltConnectionProviderFactories.stream()
+					.filter(factory -> factory.supports(key.scheme()))
 					.findFirst()
 					.map(factory -> factory.create(BoltAdapters.newLoggingProvider(), BoltAdapters.getValueFactory(),
 							observationProvider, additionalOptions))
@@ -1794,6 +1798,9 @@ public final class Neo4jDriver implements Neo4jDriverExtensions {
 			return new BookmarkKey(driverConfig.host(), driverConfig.port(), driverConfig.database(),
 					driverConfig.useBookmarks());
 		}
+	}
+
+	record SchemaAndObservationProviderHash(String scheme, int hash) {
 	}
 
 }
