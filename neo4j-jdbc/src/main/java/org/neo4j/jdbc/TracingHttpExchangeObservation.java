@@ -30,8 +30,6 @@ final class TracingHttpExchangeObservation implements HttpExchangeObservation {
 
 	private final Neo4jSpan span;
 
-	private volatile Map<String, List<String>> headers;
-
 	private volatile Response response;
 
 	private volatile String errorType;
