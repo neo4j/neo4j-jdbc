@@ -60,11 +60,6 @@ public interface Neo4jTracer {
 		// noop for backwards compatibility
 		return new Neo4jSpan() {
 			@Override
-			public String spanId() {
-				return "";
-			}
-
-			@Override
 			public void annotate(String name) {
 
 			}
