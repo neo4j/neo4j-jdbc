@@ -553,6 +553,33 @@ Bring `org.springframework.boot:spring-boot-starter-actuator` onto your class pa
 
 TIP: The setup of your data source stays the same: no change is required here for the following examples to work, as our Tracing API will automatically pick the correct tracer through Micrometer!
 
+==== Bolt connection spans
+
+Bolt version 6.2 and higher supports observations on the Bolt connection level. Bolt Connection observations started within the scope of an existing JDBC driver trace are emitted as spans. This ensures a clear causal relationship between JDBC API calls and their corresponding network exchanges. Bolt spans provide detailed insights throughout the whole Neo4j bolt server:
+
+image::bolt-spans.png[]
+
+image::bolt-span-details.png[]
+
+==== Enabling W3C Trace Context propagation.
+
+To enable W3C Trace Context propagation, instantiate the tracing bridge with a propagator:
+
+[source, java]
+----
+import io.micrometer.tracing.Tracer;
+import io.micrometer.tracing.propagation.Propagator;
+import org.neo4j.jdbc.tracing.Neo4jTracer;
+
+public class TracerWithPropagation {
+
+	public Neo4jTracer newTracer() {
+		return Neo4jTracingBridge.to(Tracer.NOOP, Propagator.NOOP); // <.>
+	}
+}
+----
+<.> Obviously, those should not be no-op implementations
+
 ==== Exporting to Zipkin
 
 To export your traces to Zipkin, add `io.micrometer:micrometer-tracing-bridge-brave` and `io.zipkin.reporter2:zipkin-reporter-brave` and set `management.zipkin.tracing.export.enabled` to `true` in your Spring application.

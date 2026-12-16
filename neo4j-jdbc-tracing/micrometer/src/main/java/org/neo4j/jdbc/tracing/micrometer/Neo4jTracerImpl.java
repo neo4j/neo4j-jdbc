@@ -46,7 +46,7 @@ final class Neo4jTracerImpl implements Neo4jTracer {
 			tags.forEach(builder::tag);
 		}
 		var span = builder.start();
-		return new Neo4jSpanImpl(span, this.tracer.withSpan(span), span.context().spanId());
+		return new Neo4jSpanImpl(span, this.tracer.withSpan(span));
 	}
 
 	@Override
@@ -59,13 +59,13 @@ final class Neo4jTracerImpl implements Neo4jTracer {
 		if (this.propagator != null) {
 			this.propagator.inject(span.context(), null, (carrier, key, value) -> setter.accept(key, value));
 		}
-		return new Neo4jSpanImpl(span, null, span.context().spanId());
+		return new Neo4jSpanImpl(span, null);
 	}
 
 	@Override
 	public Neo4jSpan currentSpan() {
 		var span = this.tracer.currentSpan();
-		return (span != null) ? new Neo4jSpanImpl(span, null, span.context().spanId()) : null;
+		return (span != null) ? new Neo4jSpanImpl(span, null) : null;
 	}
 
 	@Override

@@ -19,7 +19,6 @@
 package org.neo4j.jdbc.tracing.micrometer;
 
 import java.util.Map;
-import java.util.Objects;
 
 import io.micrometer.tracing.Span;
 import io.micrometer.tracing.Tracer;
@@ -31,12 +30,9 @@ final class Neo4jSpanImpl implements Neo4jSpan {
 
 	private final Tracer.SpanInScope scope;
 
-	private final String spanId;
-
-	Neo4jSpanImpl(Span span, Tracer.SpanInScope scope, String spanId) {
+	Neo4jSpanImpl(Span span, Tracer.SpanInScope scope) {
 		this.span = span;
 		this.scope = scope;
-		this.spanId = Objects.requireNonNull(spanId);
 	}
 
 	@Override
@@ -62,7 +58,7 @@ final class Neo4jSpanImpl implements Neo4jSpan {
 
 	@Override
 	public String spanId() {
-		return this.spanId;
+		return this.span().context().spanId();
 	}
 
 	@Override

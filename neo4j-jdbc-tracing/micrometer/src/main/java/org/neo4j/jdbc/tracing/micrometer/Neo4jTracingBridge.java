@@ -42,7 +42,7 @@ public final class Neo4jTracingBridge {
 	/**
 	 * Creates a new {@link Neo4jTracer tracer} delegating to a Micrometer tracer.
 	 * @param tracer the Micrometer tracer to delegate to
-	 * @param propagator the Micrometer propagator, should be {@literal null} safe
+	 * @param propagator the Micrometer propagator, no propagation if {@literal null}
 	 * @return a new Neo4j tracer
 	 * @since 6.17.0
 	 */

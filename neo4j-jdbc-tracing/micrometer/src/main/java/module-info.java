@@ -25,5 +25,5 @@ module org.neo4j.jdbc.tracing.micrometer {
 	requires transitive org.neo4j.jdbc;
 	requires transitive micrometer.tracing;
 
-    exports org.neo4j.jdbc.tracing.micrometer;
+	exports org.neo4j.jdbc.tracing.micrometer;
 }
