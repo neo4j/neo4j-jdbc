@@ -23,16 +23,20 @@ import java.util.Objects;
 import org.neo4j.bolt.connection.observation.ImmutableObservation;
 import org.neo4j.jdbc.tracing.Neo4jSpan;
 
-final class TracingObservation implements ImmutableObservation {
+record TracingObservation(Neo4jSpan span, TracingObservationProvider owner) implements ImmutableObservation {
 
-	private final Neo4jSpan span;
-
-	TracingObservation(Neo4jSpan span) {
+	TracingObservation(Neo4jSpan span, TracingObservationProvider owner) {
 		this.span = Objects.requireNonNull(span);
+		this.owner = Objects.requireNonNull(owner);
 	}
 
-	Neo4jSpan span() {
-		return this.span;
+	/**
+	 * {@return the provider that created this observation and that knows whether its span
+	 * is managed}
+	 */
+	@Override
+	public TracingObservationProvider owner() {
+		return this.owner;
 	}
 
 }

@@ -131,7 +131,7 @@ final class TracingObservationProvider implements ObservationProvider, Tracing.S
 	@Override
 	public ImmutableObservation scopedObservation() {
 		var span = this.tracer.currentSpan();
-		return (span != null) ? new TracingObservation(span) : null;
+		return (span != null) ? new TracingObservation(span, this) : null;
 	}
 
 	@Override
@@ -143,9 +143,11 @@ final class TracingObservationProvider implements ObservationProvider, Tracing.S
 	@Override
 	public void afterSpanStart(Neo4jSpan span) {
 		var spanId = span.spanId();
-		synchronized (this) {
-			this.managedSpanIds.add(spanId);
-			this.spanToId.put(span, spanId);
+		if (spanId != null) {
+			synchronized (this) {
+				this.managedSpanIds.add(spanId);
+				this.spanToId.put(span, spanId);
+			}
 		}
 	}
 

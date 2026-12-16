@@ -33,6 +33,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.logging.Level;
 
 import org.neo4j.bolt.connection.AccessMode;
@@ -71,7 +72,7 @@ final class DefaultTransactionImpl implements Neo4jTransaction {
 
 	private final List<RunResponse> openResults = new ArrayList<>();
 
-	private final ObservationProvider observationProvider;
+	private final Supplier<ObservationProvider> observationProvider;
 
 	private State state;
 
@@ -81,7 +82,7 @@ final class DefaultTransactionImpl implements Neo4jTransaction {
 			Map<String, Object> transactionMetadata, FatalExceptionHandler fatalExceptionHandler, boolean resetNeeded,
 			boolean autoCommit, AccessMode accessMode, State state, String databaseName,
 			Consumer<State> onFailedCallback, Authentication currentAuthentication,
-			ObservationProvider observationProvider) {
+			Supplier<ObservationProvider> observationProvider) {
 
 		this.boltConnection = Objects.requireNonNull(boltConnection);
 		this.fatalExceptionHandler = Objects.requireNonNull(fatalExceptionHandler);
@@ -122,7 +123,7 @@ final class DefaultTransactionImpl implements Neo4jTransaction {
 		assertRunnableState();
 
 		var handler = new BasicResponseHandler();
-		var observation = this.observationProvider.scopedObservation();
+		var observation = this.observationProvider.get().scopedObservation();
 		var responsesFuture = this.beginPipelinedStage.thenCompose(ignored -> {
 			var messages = List.of(Messages.run(query, BoltAdapters.adaptMap(parameters)),
 					Messages.pull(-1, fetchSize));
@@ -146,7 +147,7 @@ final class DefaultTransactionImpl implements Neo4jTransaction {
 		assertRunnableState();
 
 		var handler = new BasicResponseHandler();
-		var observation = this.observationProvider.scopedObservation();
+		var observation = this.observationProvider.get().scopedObservation();
 		var responsesFuture = this.beginPipelinedStage.thenCompose(ignored -> {
 			var messages = new ArrayList<Message>(3);
 			messages.add(Messages.run(query, BoltAdapters.adaptMap(parameters)));
@@ -174,7 +175,7 @@ final class DefaultTransactionImpl implements Neo4jTransaction {
 					String.format("The requested action is not supported in %s transaction state", this.state)));
 		}
 		var handler = new BasicResponseHandler();
-		var observation = this.observationProvider.scopedObservation();
+		var observation = this.observationProvider.get().scopedObservation();
 		var responseFuture = this.boltConnection
 			.writeAndFlush(handler, Messages.pull(runResponse.queryId(), request), observation)
 			.thenCompose(ignored -> handler.summaries())
@@ -196,7 +197,7 @@ final class DefaultTransactionImpl implements Neo4jTransaction {
 		var messages = new ArrayList<Message>(this.openResults.size() + 1);
 		appendDiscards(messages);
 		messages.add(Messages.commit());
-		var observation = this.observationProvider.scopedObservation();
+		var observation = this.observationProvider.get().scopedObservation();
 		var responsesFuture = this.beginPipelinedStage
 			.thenCompose(ignored -> this.boltConnection.writeAndFlush(handler, messages, observation))
 			.thenCompose(ignored -> handler.summaries())
@@ -228,7 +229,7 @@ final class DefaultTransactionImpl implements Neo4jTransaction {
 		var messages = new ArrayList<Message>(this.openResults.size() + 1);
 		appendDiscards(messages);
 		messages.add(Messages.rollback());
-		var observation = this.observationProvider.scopedObservation();
+		var observation = this.observationProvider.get().scopedObservation();
 		var responsesFuture = this.beginPipelinedStage
 			.thenCompose(ignored -> this.boltConnection.writeAndFlush(handler, messages, observation))
 			.thenCompose(ignored -> handler.summaries())

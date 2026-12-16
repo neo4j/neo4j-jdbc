@@ -909,7 +909,7 @@ final class ConnectionImpl implements Neo4jConnection {
 				this.autoCommit, getAccessMode(), null, this.databaseName,
 				state -> this.resetNeeded.compareAndSet(false,
 						EnumSet.of(State.FAILED, State.OPEN_FAILED).contains(state)),
-				this.authenticationManager.getOrRefresh(), this.observationProvider);
+				this.authenticationManager.getOrRefresh(), () -> this.observationProvider);
 		return this.transaction;
 	}
 
@@ -928,7 +928,7 @@ final class ConnectionImpl implements Neo4jConnection {
 				this.autoCommit, getAccessMode(), null, this.databaseName,
 				state -> this.metaDataResetNeeded.compareAndSet(false,
 						EnumSet.of(State.FAILED, State.OPEN_FAILED).contains(state)),
-				this.authenticationManager.getOrRefresh(), this.observationProvider);
+				this.authenticationManager.getOrRefresh(), () -> this.observationProvider);
 	}
 
 	private Map<String, Object> getCombinedTransactionMetadata(Map<String, Object> additionalTransactionMetadata)
