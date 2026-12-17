@@ -24,6 +24,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 
 import org.neo4j.jdbc.events.ConnectionListener;
@@ -52,7 +53,9 @@ final class Tracing implements ConnectionListener, StatementListener, ResultSetL
 
 	private final Map<String, String> defaultTags;
 
-	Tracing(Neo4jTracer tracer, Neo4jConnection connection) {
+	private final SpanLifecycleListener spanLifecycleListener;
+
+	Tracing(Neo4jTracer tracer, Neo4jConnection connection, SpanLifecycleListener spanLifecycleListener) {
 		this.tracer = tracer;
 
 		// See
@@ -63,6 +66,7 @@ final class Tracing implements ConnectionListener, StatementListener, ResultSetL
 		}
 		this.defaultTags = Map.of("server.address", uri.getHost(), "server.port", Integer.toString(uri.getPort()),
 				"db.system.name", "neo4j", "db.namespace", connection.getDatabaseName());
+		this.spanLifecycleListener = Objects.requireNonNullElse(spanLifecycleListener, SpanLifecycleListener.NOOP);
 	}
 
 	boolean usingSameTracer(Neo4jTracer tracer) {
@@ -91,13 +95,16 @@ final class Tracing implements ConnectionListener, StatementListener, ResultSetL
 		var tags = new HashMap<>(this.defaultTags);
 		tags.putAll(Map.of("db.operation.name", String.format("%s#%s".formatted(type, method)), "db.query.text",
 				event.statement()));
-		this.executionSpans.put(event.id(), this.tracer.start("neo4j.jdbc %s".formatted(method), tags));
+		var span = this.tracer.start("neo4j.jdbc %s".formatted(method), tags);
+		this.executionSpans.put(event.id(), span);
+		this.spanLifecycleListener.afterSpanStart(span);
 	}
 
 	@Override
 	public void onExecutionEnded(ExecutionEndedEvent event) {
 		var span = this.executionSpans.remove(event.id());
 		if (span != null) {
+			this.spanLifecycleListener.beforeSpanEnd(span);
 			span.end();
 		}
 	}
@@ -106,13 +113,16 @@ final class Tracing implements ConnectionListener, StatementListener, ResultSetL
 	public void onIterationStarted(IterationStartedEvent event) {
 		var tags = new HashMap<>(this.defaultTags);
 		tags.put("db.operation.name", "ResultSet#next");
-		this.resultSetIterationSpans.put(event.id(), this.tracer.start("neo4j.jdbc iterate result", tags));
+		var span = this.tracer.start("neo4j.jdbc iterate result", tags);
+		this.resultSetIterationSpans.put(event.id(), span);
+		this.spanLifecycleListener.afterSpanStart(span);
 	}
 
 	@Override
 	public void onIterationDone(IterationDoneEvent event) {
 		var span = this.resultSetIterationSpans.remove(event.id());
 		if (span != null) {
+			this.spanLifecycleListener.beforeSpanEnd(span);
 			span.end();
 		}
 	}
@@ -141,6 +151,27 @@ final class Tracing implements ConnectionListener, StatementListener, ResultSetL
 
 	Map<String, String> defaultTags() {
 		return this.defaultTags;
+	}
+
+	interface SpanLifecycleListener {
+
+		/**
+		 * A noop implementation.
+		 */
+		SpanLifecycleListener NOOP = new SpanLifecycleListener() {
+			@Override
+			public void afterSpanStart(Neo4jSpan span) {
+			}
+
+			@Override
+			public void beforeSpanEnd(Neo4jSpan span) {
+			}
+		};
+
+		void afterSpanStart(Neo4jSpan span);
+
+		void beforeSpanEnd(Neo4jSpan span);
+
 	}
 
 }

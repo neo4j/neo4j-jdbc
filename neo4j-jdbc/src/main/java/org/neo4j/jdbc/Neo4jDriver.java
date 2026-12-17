@@ -71,7 +71,6 @@ import org.neo4j.bolt.connection.BoltProtocolVersion;
 import org.neo4j.bolt.connection.NotificationConfig;
 import org.neo4j.bolt.connection.SecurityPlan;
 import org.neo4j.bolt.connection.SecurityPlans;
-import org.neo4j.jdbc.BoltConnectionObservations.NoopObservation;
 import org.neo4j.jdbc.Neo4jException.GQLError;
 import org.neo4j.jdbc.authn.spi.Authentication;
 import org.neo4j.jdbc.authn.spi.AuthenticationSupplierFactory;
@@ -284,7 +283,7 @@ public final class Neo4jDriver implements Neo4jDriverExtensions {
 	private static final BoltProtocolVersion MIN_BOLT_VERSION = new BoltProtocolVersion(5, 1);
 
 	private static final Map<String, Object> BOLT_CONNECTION_OPTIONS = Map.of("eventLoopThreadNamePrefix",
-			"Neo4jJDBCDriverIO", "maxVersion", new BoltProtocolVersion(6, 1));
+			"Neo4jJDBCDriverIO", "maxVersion", new BoltProtocolVersion(6, 2));
 
 	/*
 	 * Register one default instance globally.
@@ -528,11 +527,11 @@ public final class Neo4jDriver implements Neo4jDriverExtensions {
 					Events.notify(this.listeners, listener -> listener.onConnectionClosed(event));
 				}, connectionListeners);
 
+		Neo4jTracer currentTracer;
 		synchronized (this) {
-			if (this.tracer != null) {
-				connection.addListener(new Tracing(this.tracer, connection));
-			}
+			currentTracer = this.tracer;
 		}
+		connection.setTracer(currentTracer);
 
 		Events.notify(this.listeners, listener -> listener.onConnectionOpened(new ConnectionOpenedEvent(targetUrl)));
 		return connection;
@@ -625,14 +624,14 @@ public final class Neo4jDriver implements Neo4jDriverExtensions {
 					.filter(factory -> factory.supports(scheme))
 					.findFirst()
 					.map(factory -> factory.create(BoltAdapters.newLoggingProvider(), BoltAdapters.getValueFactory(),
-							BoltConnectionObservations.NoopBoltObservationProvider.INSTANCE, additionalOptions))
+							DispatchingObservationProvider.INSTANCE, additionalOptions))
 					.orElseThrow(() -> new RuntimeException(
 							"Failed to load a connection provider supporting target %s".formatted(targetUri))));
 
 		return connectionProvider
 			.connect(targetUri, null, BoltAdapters.newAgent(ProductVersion.getValue()), userAgent, connectTimeoutMillis,
 					connectTimeoutMillis, securityPlan, authToken, MIN_BOLT_VERSION, NotificationConfig.defaultConfig(),
-					NoopObservation.INSTANCE)
+					BoltConnectionObservations.NoopObservation.INSTANCE)
 			.toCompletableFuture()
 			.join();
 	}

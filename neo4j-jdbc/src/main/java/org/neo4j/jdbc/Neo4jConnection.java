@@ -119,8 +119,10 @@ public sealed interface Neo4jConnection extends Connection, Neo4jMetadataWriter 
 
 	/**
 	 * Setting the {@code tracer} to a non {@literal null} value will enable tracing for
-	 * this connection.
-	 * @param tracer the tracer to use, {@literal null} safe
+	 * this connection. There is only ever one tracer per connection: Setting a different
+	 * tracer replaces the previous one, also for statements that have already been
+	 * created. Setting {@literal null} turns tracing off.
+	 * @param tracer the tracer to use, {@literal null} to disable tracing
 	 * @since 6.6.0
 	 */
 	void setTracer(Neo4jTracer tracer);

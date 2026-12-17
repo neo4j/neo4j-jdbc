@@ -35,7 +35,7 @@ module org.neo4j.jdbc {
 	requires transitive org.neo4j.jdbc.authn.spi;
 	requires org.neo4j.jdbc.translator.spi;
 	requires org.neo4j.cypherdsl.support.schema_name;
-	// end::shaded-dependencies
+    // end::shaded-dependencies
 
 	// requires jdk.unsupported;
 	// requires java.net.http;

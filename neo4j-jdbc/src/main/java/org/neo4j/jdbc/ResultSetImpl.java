@@ -59,6 +59,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Predicate;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -159,6 +160,23 @@ final class ResultSetImpl implements Neo4jResultSet {
 	@Override
 	public void addListener(ResultSetListener resultSetListener) {
 		this.listeners.add(Objects.requireNonNull(resultSetListener));
+	}
+
+	/**
+	 * Removes all listeners matching {@code filter} and adds {@code replacement}, but
+	 * only as long as the consumption of this result set has not started. Once an
+	 * iteration has started, its start and end events must go to the same listeners.
+	 * @param filter the predicate selecting the listeners to remove
+	 * @param replacement an optional listener to add instead
+	 */
+	void replaceListenersIfNotStarted(Predicate<Object> filter, ResultSetListener replacement) {
+		if (this.closed || this.openedEventFired) {
+			return;
+		}
+		this.listeners.removeIf(filter);
+		if (replacement != null) {
+			this.listeners.add(replacement);
+		}
 	}
 
 	@Override

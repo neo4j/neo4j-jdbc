@@ -71,7 +71,7 @@ import org.neo4j.bolt.connection.BoltConnection;
 import org.neo4j.bolt.connection.exception.BoltConnectionReadTimeoutException;
 import org.neo4j.bolt.connection.exception.BoltFailureException;
 import org.neo4j.bolt.connection.message.Messages;
-import org.neo4j.jdbc.BoltConnectionObservations.NoopObservation;
+import org.neo4j.bolt.connection.observation.ObservationProvider;
 import org.neo4j.jdbc.Neo4jException.GQLError;
 import org.neo4j.jdbc.Neo4jTransaction.State;
 import org.neo4j.jdbc.authn.spi.Authentication;
@@ -177,19 +177,21 @@ final class ConnectionImpl implements Neo4jConnection {
 
 	private final Set<ConnectionListener> listeners = new HashSet<>();
 
+	private volatile ObservationProvider observationProvider;
+
 	ConnectionImpl(URI databaseUrl, Supplier<Authentication> authenticationSupplier,
 			Function<Authentication, BoltConnection> boltConnectionSupplier, Supplier<List<Translator>> translators,
 			boolean enableSQLTranslation, boolean enableTranslationCaching, boolean rewriteBatchedStatements,
 			boolean rewritePlaceholders, BookmarkManager bookmarkManager, Map<String, Object> transactionMetadata,
 			int relationshipSampleSize, String databaseName, Consumer<Boolean> onClose,
-			List<ConnectionListener> initalListeners) {
+			List<ConnectionListener> initialListeners) {
 		Objects.requireNonNull(boltConnectionSupplier);
 
 		this.databaseUrl = Objects.requireNonNull(databaseUrl);
 		this.authenticationManager = new DefaultAuthenticationManagerImpl(this.databaseUrl, authenticationSupplier,
 				Clock.systemUTC(), Duration.ofSeconds(0));
 		// Must happen before the initial opening below, so that this is tracked, too
-		initalListeners.forEach(this::addListener);
+		initialListeners.forEach(this::addListener);
 
 		this.boltConnection = boltConnectionSupplier.apply(this.authenticationManager.getOrRefresh());
 		this.boltConnectionForMetaData = Lazy
@@ -209,6 +211,7 @@ final class ConnectionImpl implements Neo4jConnection {
 		});
 		this.onClose = Objects.requireNonNullElse(onClose, aborted -> {
 		});
+		this.observationProvider = BoltConnectionObservations.NoopBoltObservationProvider.INSTANCE;
 	}
 
 	void notifyStatementListeners(Class<? extends Statement> type) {
@@ -651,7 +654,8 @@ final class ConnectionImpl implements Neo4jConnection {
 
 		try {
 			var handler = new BasicResponseHandler();
-			var future = this.boltConnection.writeAndFlush(handler, Messages.reset(), NoopObservation.INSTANCE)
+			var future = this.boltConnection
+				.writeAndFlush(handler, Messages.reset(), this.observationProvider.scopedObservation())
 				.thenCompose(ignored -> handler.summaries())
 				.toCompletableFuture();
 			if (timeout > 0) {
@@ -905,7 +909,7 @@ final class ConnectionImpl implements Neo4jConnection {
 				this.autoCommit, getAccessMode(), null, this.databaseName,
 				state -> this.resetNeeded.compareAndSet(false,
 						EnumSet.of(State.FAILED, State.OPEN_FAILED).contains(state)),
-				this.authenticationManager.getOrRefresh());
+				this.authenticationManager.getOrRefresh(), () -> this.observationProvider);
 		return this.transaction;
 	}
 
@@ -924,7 +928,7 @@ final class ConnectionImpl implements Neo4jConnection {
 				this.autoCommit, getAccessMode(), null, this.databaseName,
 				state -> this.metaDataResetNeeded.compareAndSet(false,
 						EnumSet.of(State.FAILED, State.OPEN_FAILED).contains(state)),
-				this.authenticationManager.getOrRefresh());
+				this.authenticationManager.getOrRefresh(), () -> this.observationProvider);
 	}
 
 	private Map<String, Object> getCombinedTransactionMetadata(Map<String, Object> additionalTransactionMetadata)
@@ -1067,10 +1071,33 @@ final class ConnectionImpl implements Neo4jConnection {
 	}
 
 	@Override
-	public void setTracer(Neo4jTracer tracer) {
+	public synchronized void setTracer(Neo4jTracer tracer) {
 		if (tracer != null
-				&& this.listeners.stream().noneMatch(l -> l instanceof Tracing t && t.usingSameTracer(tracer))) {
-			this.addListener(new Tracing(tracer, this));
+				&& this.listeners.stream().anyMatch(l -> l instanceof Tracing t && t.usingSameTracer(tracer))) {
+			return;
+		}
+
+		Predicate<Object> isTracing = Tracing.class::isInstance;
+		this.listeners.removeIf(isTracing);
+		this.authenticationManager.removeListeners(isTracing);
+
+		Tracing tracing = null;
+		if (tracer == null) {
+			this.observationProvider = BoltConnectionObservations.NoopBoltObservationProvider.INSTANCE;
+		}
+		else {
+			var tracingObservationProvider = TracingObservationProvider.of(tracer);
+			tracing = new Tracing(tracer, this, tracingObservationProvider);
+			this.observationProvider = tracingObservationProvider;
+			this.addListener(tracing);
+		}
+
+		purgeClearedStatementReferences();
+		for (var reference : this.trackedStatementReferences) {
+			if (reference.get() instanceof StatementImpl statement) {
+				// Also applies to the statement's result set, unless already consumed
+				statement.replaceListeners(isTracing, tracing);
+			}
 		}
 	}
 
