@@ -26,7 +26,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
 import org.neo4j.bolt.connection.BoltConnection;
 import org.neo4j.jdbc.authn.spi.Authentication;
@@ -45,8 +44,7 @@ import static org.mockito.Mockito.verify;
 
 class TracingTests {
 
-	@Mock
-	Neo4jTracer tracer;
+	final Neo4jTracer tracer = newTracer();
 
 	@SuppressWarnings("resource")
 	@BeforeEach
@@ -92,23 +90,21 @@ class TracingTests {
 
 	@Test
 	void settingTheSameTracerAgainShouldNotDuplicateTracing() throws Exception {
-		var tracer = newTracer();
 		var connection = newConnection(URI.create("jdbc:neo4j://localhost:8888"));
 
-		connection.setTracer(tracer);
-		connection.setTracer(tracer);
+		connection.setTracer(this.tracer);
+		connection.setTracer(this.tracer);
 		var statement = connection.createStatement();
 		assertThatException().isThrownBy(() -> statement.executeQuery("MATCH (n) RETURN n"));
 
-		verify(tracer).start(anyString(), anyMap());
+		verify(this.tracer).start(anyString(), anyMap());
 	}
 
 	@Test
 	void settingNoTracerShouldTurnTracingOff() throws Exception {
-		var tracer = newTracer();
 		var connection = newConnection(URI.create("jdbc:neo4j://localhost:8888"));
 
-		connection.setTracer(tracer);
+		connection.setTracer(this.tracer);
 		var statementCreatedWhileTracing = connection.createStatement();
 		connection.setTracer(null);
 		var statementCreatedAfterwards = connection.createStatement();
@@ -117,21 +113,20 @@ class TracingTests {
 			assertThatException().isThrownBy(() -> statement.executeQuery("MATCH (n) RETURN n"));
 		}
 
-		verify(tracer, never()).start(anyString(), anyMap());
+		verify(this.tracer, never()).start(anyString(), anyMap());
 	}
 
 	@Test
 	void tracingCanBeTurnedOnAgain() throws Exception {
-		var tracer = newTracer();
 		var connection = newConnection(URI.create("jdbc:neo4j://localhost:8888"));
 
-		connection.setTracer(tracer);
+		connection.setTracer(this.tracer);
 		var statement = connection.createStatement();
 		connection.setTracer(null);
-		connection.setTracer(tracer);
+		connection.setTracer(this.tracer);
 		assertThatException().isThrownBy(() -> statement.executeQuery("MATCH (n) RETURN n"));
 
-		verify(tracer).start(anyString(), anyMap());
+		verify(this.tracer).start(anyString(), anyMap());
 	}
 
 	private static ConnectionImpl newConnection(URI databaseUrl) {

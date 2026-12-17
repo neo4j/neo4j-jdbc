@@ -61,9 +61,10 @@ final class TracingHttpExchangeObservation implements HttpExchangeObservation {
 		Map<String, String> tags = new HashMap<>();
 		var errorType = this.errorType;
 		tags.put("error.type", (errorType != null) ? errorType : "none");
-		var response = this.response;
-		tags.put("network.protocol.version", (response != null) ? response.httpVersion() : "none");
-		tags.put("http.response.status.code", (response != null) ? String.valueOf(response.statusCode()) : "none");
+		var currentResponse = this.response;
+		tags.put("network.protocol.version", (currentResponse != null) ? currentResponse.httpVersion() : "none");
+		tags.put("http.response.status.code",
+				(currentResponse != null) ? String.valueOf(currentResponse.statusCode()) : "none");
 		this.span.end(tags);
 	}
 

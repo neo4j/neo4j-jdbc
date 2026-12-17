@@ -63,15 +63,13 @@ final class TracingObservationProvider implements ObservationProvider, Tracing.S
 	@SuppressWarnings("try")
 	public BoltExchangeObservation boltExchange(ImmutableObservation observationParent, String host, int port,
 			BoltProtocolVersion boltVersion, BiConsumer<String, String> setter) {
-		if (observationParent != null) {
-			if (observationParent instanceof TracingObservation tracingObservation) {
-				var span = tracingObservation.span();
-				var spanId = span.spanId();
-				if (isManagedSpan(spanId)) {
-					try (var scope = this.tracer.withSpan(span)) {
-						return new TracingBoltExchangeObservation(this.tracer.startClientWithoutScope("bolt exchange",
-								createBoltTags(host, port, boltVersion), setter));
-					}
+		if (observationParent instanceof TracingObservation tracingObservation) {
+			var span = tracingObservation.span();
+			var spanId = span.spanId();
+			if (isManagedSpan(spanId)) {
+				try (var scope = this.tracer.withSpan(span)) {
+					return new TracingBoltExchangeObservation(this.tracer.startClientWithoutScope("bolt exchange",
+							createBoltTags(host, port, boltVersion), setter));
 				}
 			}
 		}
