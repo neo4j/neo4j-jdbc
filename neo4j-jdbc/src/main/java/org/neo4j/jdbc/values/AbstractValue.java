@@ -395,7 +395,19 @@ abstract class AbstractValue extends AbstractMapAccessorWithDefaultValue
 
 	@Override
 	public Iterable<org.neo4j.bolt.connection.values.Value> boltValues() {
-		return values(AbstractValue::asBoltValue);
+		return () -> new java.util.Iterator<>() {
+			private final java.util.Iterator<Value> iterator = AbstractValue.this.values().iterator();
+
+			@Override
+			public boolean hasNext() {
+				return this.iterator.hasNext();
+			}
+
+			@Override
+			public org.neo4j.bolt.connection.values.Value next() {
+				return asBoltValue(this.iterator.next());
+			}
+		};
 	}
 
 	/**
