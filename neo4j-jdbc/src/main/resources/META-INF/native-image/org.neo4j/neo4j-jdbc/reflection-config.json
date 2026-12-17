@@ -9,6 +9,14 @@
     ]
   },
   {
+    "name": "org.neo4j.jdbc.values.ValueWrappers",
+    "fields": [
+      {
+        "name": "MAP"
+      }
+    ]
+  },
+  {
     "name": "java.nio.Bits",
     "fields": [
       {

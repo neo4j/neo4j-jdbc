@@ -83,13 +83,15 @@ class PackageStructureTests {
 	}
 
 	@Test
-	void typeSystemShouldBeFreeOfBoltDependencies() {
+	void typeSystemShouldOnlyDependOnTheBoltValueApi() {
 
+		// The values implement the Bolt value API directly, to avoid an adapter per value
 		var packageUnderTest = Value.class.getPackageName();
+		var boltValueApi = org.neo4j.bolt.connection.values.Value.class.getPackageName();
 		var rule = noClasses().that()
 			.resideInAPackage(packageUnderTest)
 			.should()
-			.dependOnClassesThat(resideOutsideOfPackages("java..", packageUnderTest)
+			.dependOnClassesThat(resideOutsideOfPackages("java..", packageUnderTest, boltValueApi)
 				.and(describe("are not primitives", not(arePrimitives()))));
 		rule.check(this.allClasses);
 	}

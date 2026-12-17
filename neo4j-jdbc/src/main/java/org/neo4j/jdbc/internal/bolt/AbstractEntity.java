@@ -35,9 +35,13 @@ abstract class AbstractEntity implements Entity {
 	private final Value properties;
 
 	AbstractEntity(long id, String elementId, Map<String, Value> properties) {
+		this(id, elementId, Values.value(properties));
+	}
+
+	AbstractEntity(long id, String elementId, Value properties) {
 		this.id = id;
 		this.elementId = elementId;
-		this.properties = Values.value(properties);
+		this.properties = properties;
 	}
 
 	/**

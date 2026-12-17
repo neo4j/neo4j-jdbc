@@ -34,6 +34,11 @@ final class NodeImpl extends AbstractEntity implements Node, org.neo4j.bolt.conn
 		this.labels = labels;
 	}
 
+	NodeImpl(long id, String elementId, Collection<String> labels, Value properties) {
+		super(id, elementId, properties);
+		this.labels = labels;
+	}
+
 	@Override
 	public Collection<String> labels() {
 		return this.labels;
