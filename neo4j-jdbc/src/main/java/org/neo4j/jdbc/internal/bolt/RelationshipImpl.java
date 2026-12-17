@@ -41,6 +41,14 @@ final class RelationshipImpl extends AbstractEntity
 		this.type = type;
 	}
 
+	RelationshipImpl(long id, String elementId, String startElementId, String endElementId, String type,
+			Value properties) {
+		super(id, elementId, properties);
+		this.startElementId = startElementId;
+		this.endElementId = endElementId;
+		this.type = type;
+	}
+
 	@Override
 	public boolean hasType(String relationshipType) {
 		return type().equals(relationshipType);

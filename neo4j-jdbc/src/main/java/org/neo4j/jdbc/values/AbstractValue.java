@@ -29,7 +29,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 
-abstract class AbstractValue extends AbstractMapAccessorWithDefaultValue implements Value {
+/**
+ * Base class of all values. It implements the Bolt connection value API directly, so that
+ * values decoded by the Bolt connection don't need an additional adapter object.
+ *
+ * @author Neo4j Drivers Team
+ */
+abstract class AbstractValue extends AbstractMapAccessorWithDefaultValue
+		implements Value, org.neo4j.bolt.connection.values.Value {
 
 	@Override
 	public boolean hasType(Type type) {
@@ -324,6 +331,98 @@ abstract class AbstractValue extends AbstractMapAccessorWithDefaultValue impleme
 		throw new NotMultiValuedException(type().name() + " is not iterable");
 	}
 
+	@Override
+	public java.util.UUID asUUID() {
+		return Value.super.asUUID();
+	}
+
+	@Override
+	public org.neo4j.bolt.connection.values.Type boltValueType() {
+		return switch (type()) {
+			case ANY -> org.neo4j.bolt.connection.values.Type.ANY;
+			case BOOLEAN -> org.neo4j.bolt.connection.values.Type.BOOLEAN;
+			case BYTES -> org.neo4j.bolt.connection.values.Type.BYTES;
+			case STRING -> org.neo4j.bolt.connection.values.Type.STRING;
+			case NUMBER -> org.neo4j.bolt.connection.values.Type.NUMBER;
+			case INTEGER -> org.neo4j.bolt.connection.values.Type.INTEGER;
+			case FLOAT -> org.neo4j.bolt.connection.values.Type.FLOAT;
+			case LIST -> org.neo4j.bolt.connection.values.Type.LIST;
+			case MAP -> org.neo4j.bolt.connection.values.Type.MAP;
+			case NODE -> org.neo4j.bolt.connection.values.Type.NODE;
+			case RELATIONSHIP -> org.neo4j.bolt.connection.values.Type.RELATIONSHIP;
+			case PATH -> org.neo4j.bolt.connection.values.Type.PATH;
+			case POINT -> org.neo4j.bolt.connection.values.Type.POINT;
+			case DATE -> org.neo4j.bolt.connection.values.Type.DATE;
+			case TIME -> org.neo4j.bolt.connection.values.Type.TIME;
+			case LOCAL_TIME -> org.neo4j.bolt.connection.values.Type.LOCAL_TIME;
+			case LOCAL_DATE_TIME -> org.neo4j.bolt.connection.values.Type.LOCAL_DATE_TIME;
+			case DATE_TIME -> org.neo4j.bolt.connection.values.Type.DATE_TIME;
+			case DURATION -> org.neo4j.bolt.connection.values.Type.DURATION;
+			case NULL -> org.neo4j.bolt.connection.values.Type.NULL;
+			case VECTOR -> org.neo4j.bolt.connection.values.Type.VECTOR;
+			case UNSUPPORTED -> org.neo4j.bolt.connection.values.Type.UNSUPPORTED;
+			case UUID -> org.neo4j.bolt.connection.values.Type.UUID;
+		};
+	}
+
+	@Override
+	public org.neo4j.bolt.connection.values.IsoDuration asBoltIsoDuration() {
+		var duration = asIsoDuration();
+		return new BoltIsoDuration(duration.months(), duration.days(), duration.seconds(), duration.nanoseconds());
+	}
+
+	@Override
+	public org.neo4j.bolt.connection.values.Point asBoltPoint() {
+		var point = asPoint();
+		return new BoltPoint(point.srid(), point.x(), point.y(), point.z());
+	}
+
+	@Override
+	public Map<String, org.neo4j.bolt.connection.values.Value> asBoltMap() {
+		return asMap(AbstractValue::asBoltValue);
+	}
+
+	@Override
+	public org.neo4j.bolt.connection.values.Vector asBoltVector() {
+		var vector = asVector();
+		return new BoltVector(vector.elementType().getJavaType(), ArrayBasedVectors.ELEMENT_ACCESSOR.apply(vector));
+	}
+
+	@Override
+	public org.neo4j.bolt.connection.values.Value getBoltValue(String key) {
+		return asBoltValue(get(key));
+	}
+
+	@Override
+	public Iterable<org.neo4j.bolt.connection.values.Value> boltValues() {
+		return () -> new java.util.Iterator<>() {
+			private final java.util.Iterator<Value> iterator = AbstractValue.this.values().iterator();
+
+			@Override
+			public boolean hasNext() {
+				return this.iterator.hasNext();
+			}
+
+			@Override
+			public org.neo4j.bolt.connection.values.Value next() {
+				return asBoltValue(this.iterator.next());
+			}
+		};
+	}
+
+	/**
+	 * All values created through {@link Values} are Bolt values already. This method only
+	 * creates new objects for custom implementations of {@link Value}.
+	 * @param value the value to convert
+	 * @return a Bolt value
+	 */
+	static org.neo4j.bolt.connection.values.Value asBoltValue(Value value) {
+		if (value instanceof org.neo4j.bolt.connection.values.Value boltValue) {
+			return boltValue;
+		}
+		return (org.neo4j.bolt.connection.values.Value) Values.value(value.asObject());
+	}
+
 	// Force implementation
 	@Override
 	public abstract boolean equals(Object obj);
@@ -335,5 +434,15 @@ abstract class AbstractValue extends AbstractMapAccessorWithDefaultValue impleme
 	// Force implementation
 	@Override
 	public abstract String toString();
+
+	record BoltIsoDuration(long months, long days, long seconds,
+			int nanoseconds) implements org.neo4j.bolt.connection.values.IsoDuration {
+	}
+
+	record BoltPoint(int srid, double x, double y, double z) implements org.neo4j.bolt.connection.values.Point {
+	}
+
+	record BoltVector(Class<?> elementType, Object elements) implements org.neo4j.bolt.connection.values.Vector {
+	}
 
 }

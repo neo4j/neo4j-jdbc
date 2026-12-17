@@ -18,13 +18,20 @@
  */
 package org.neo4j.jdbc.internal.bolt;
 
+import java.lang.invoke.MethodHandles;
 import java.time.DateTimeException;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.OffsetDateTime;
+import java.time.OffsetTime;
+import java.time.ZonedDateTime;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Function;
 
 import org.neo4j.bolt.connection.BoltProtocolVersion;
 import org.neo4j.bolt.connection.values.Node;
@@ -34,80 +41,153 @@ import org.neo4j.bolt.connection.values.Segment;
 import org.neo4j.bolt.connection.values.Type;
 import org.neo4j.bolt.connection.values.Value;
 import org.neo4j.bolt.connection.values.ValueFactory;
-import org.neo4j.jdbc.values.BooleanValue;
-import org.neo4j.jdbc.values.BytesValue;
-import org.neo4j.jdbc.values.DateTimeValue;
-import org.neo4j.jdbc.values.DateValue;
-import org.neo4j.jdbc.values.DurationValue;
-import org.neo4j.jdbc.values.FloatValue;
-import org.neo4j.jdbc.values.IntegerValue;
-import org.neo4j.jdbc.values.ListValue;
-import org.neo4j.jdbc.values.LocalDateTimeValue;
-import org.neo4j.jdbc.values.LocalTimeValue;
-import org.neo4j.jdbc.values.MapValue;
-import org.neo4j.jdbc.values.NodeValue;
-import org.neo4j.jdbc.values.NullValue;
-import org.neo4j.jdbc.values.PathValue;
-import org.neo4j.jdbc.values.PointValue;
-import org.neo4j.jdbc.values.RelationshipValue;
-import org.neo4j.jdbc.values.StringValue;
-import org.neo4j.jdbc.values.TimeValue;
-import org.neo4j.jdbc.values.UUIDValue;
 import org.neo4j.jdbc.values.UnsupportedDateTimeValue;
 import org.neo4j.jdbc.values.UnsupportedType;
 import org.neo4j.jdbc.values.Values;
 import org.neo4j.jdbc.values.Vector;
-import org.neo4j.jdbc.values.VectorValue;
 
+/**
+ * All values of the JDBC driver implement the Bolt connection value API directly, so this
+ * factory just hands them out, without any additional adapter in between. Maps and lists
+ * produced by the Bolt decoder are freshly allocated and are wrapped instead of copied.
+ *
+ * @author Neo4j Drivers Team
+ */
 enum ValueFactoryImpl implements ValueFactory {
 
 	INSTANCE;
 
-	private static final Map<Class<? extends org.neo4j.jdbc.values.Value>, Type> TYPE_MAP;
+	private static final Value NULL_VALUE = asBoltValue(Values.NULL);
 
-	static {
-		var hlp = new HashMap<Class<? extends org.neo4j.jdbc.values.Value>, Type>();
-		hlp.put(NullValue.class, Type.NULL);
-		hlp.put(DateValue.class, Type.DATE);
-		hlp.put(BooleanValue.class, Type.BOOLEAN);
-		hlp.put(LocalDateTimeValue.class, Type.LOCAL_DATE_TIME);
-		hlp.put(StringValue.class, Type.STRING);
-		hlp.put(TimeValue.class, Type.TIME);
-		hlp.put(DurationValue.class, Type.DURATION);
-		hlp.put(RelationshipValue.class, Type.RELATIONSHIP);
-		hlp.put(UnsupportedDateTimeValue.class, Type.DATE_TIME);
-		hlp.put(LocalTimeValue.class, Type.LOCAL_TIME);
-		hlp.put(FloatValue.class, Type.FLOAT);
-		hlp.put(MapValue.class, Type.MAP);
-		hlp.put(DateTimeValue.class, Type.DATE_TIME);
-		hlp.put(IntegerValue.class, Type.INTEGER);
-		hlp.put(PointValue.class, Type.POINT);
-		hlp.put(NodeValue.class, Type.NODE);
-		hlp.put(PathValue.class, Type.PATH);
-		hlp.put(ListValue.class, Type.LIST);
-		hlp.put(BytesValue.class, Type.BYTES);
-		hlp.put(VectorValue.class, Type.VECTOR);
-		hlp.put(UUIDValue.class, Type.UUID);
-		TYPE_MAP = Map.copyOf(hlp);
+	private static final Function<Map<String, org.neo4j.jdbc.values.Value>, org.neo4j.jdbc.values.Value> MAP_WRAPPER = lookupMapWrapper();
+
+	@SuppressWarnings("unchecked")
+	private static Function<Map<String, org.neo4j.jdbc.values.Value>, org.neo4j.jdbc.values.Value> lookupMapWrapper() {
+		try {
+			var targetClass = Class.forName("org.neo4j.jdbc.values.ValueWrappers");
+			var vh = MethodHandles.privateLookupIn(targetClass, MethodHandles.lookup())
+				.findStaticVarHandle(targetClass, "MAP", Function.class);
+			return (Function<Map<String, org.neo4j.jdbc.values.Value>, org.neo4j.jdbc.values.Value>) vh.get();
+		}
+		catch (ReflectiveOperationException ex) {
+			throw new IllegalStateException(ex);
+		}
 	}
 
 	@Override
 	public Value value(Object value) {
-		if (value instanceof ValueImpl boltValue) {
+		if (value instanceof Value boltValue) {
 			return boltValue;
 		}
 		return asBoltValue(Values.value(value));
 	}
 
 	@Override
+	public Value value(boolean value) {
+		return asBoltValue(Values.value(value));
+	}
+
+	@Override
+	public Value value(long value) {
+		return asBoltValue(Values.value(value));
+	}
+
+	@Override
+	public Value value(double value) {
+		return asBoltValue(Values.value(value));
+	}
+
+	@Override
+	public Value value(byte[] values) {
+		if (values == null) {
+			return NULL_VALUE;
+		}
+		return asBoltValue(Values.value(values));
+	}
+
+	@Override
+	public Value value(String value) {
+		if (value == null) {
+			return NULL_VALUE;
+		}
+		return asBoltValue(Values.value(value));
+	}
+
+	@Override
+	public Value value(Map<String, Value> stringToValue) {
+		if (stringToValue == null) {
+			return NULL_VALUE;
+		}
+		return asBoltValue(MAP_WRAPPER.apply(asDriverMap(stringToValue)));
+	}
+
+	@Override
+	@SuppressWarnings("unchecked")
+	public Value value(List<Value> values) {
+		if (values == null) {
+			return NULL_VALUE;
+		}
+		return asBoltValue(Values.value((List<Object>) (List<?>) values));
+	}
+
+	@Override
+	public Value value(LocalDate localDate) {
+		if (localDate == null) {
+			return NULL_VALUE;
+		}
+		return asBoltValue(Values.value(localDate));
+	}
+
+	@Override
+	public Value value(OffsetTime offsetTime) {
+		if (offsetTime == null) {
+			return NULL_VALUE;
+		}
+		return asBoltValue(Values.value(offsetTime));
+	}
+
+	@Override
+	public Value value(LocalTime localTime) {
+		if (localTime == null) {
+			return NULL_VALUE;
+		}
+		return asBoltValue(Values.value(localTime));
+	}
+
+	@Override
+	public Value value(LocalDateTime localDateTime) {
+		if (localDateTime == null) {
+			return NULL_VALUE;
+		}
+		return asBoltValue(Values.value(localDateTime));
+	}
+
+	@Override
+	public Value value(OffsetDateTime offsetDateTime) {
+		if (offsetDateTime == null) {
+			return NULL_VALUE;
+		}
+		return asBoltValue(Values.value(offsetDateTime));
+	}
+
+	@Override
+	public Value value(ZonedDateTime zonedDateTime) {
+		if (zonedDateTime == null) {
+			return NULL_VALUE;
+		}
+		return asBoltValue(Values.value(zonedDateTime));
+	}
+
+	@Override
 	public Node node(long id, String elementId, Collection<String> labels, Map<String, Value> properties) {
-		return new NodeImpl(id, elementId, labels, toDriverMap(properties));
+		return new NodeImpl(id, elementId, labels, MAP_WRAPPER.apply(asDriverMap(properties)));
 	}
 
 	@Override
 	public Relationship relationship(long id, String elementId, long start, String startElementId, long end,
 			String endElementId, String type, Map<String, Value> properties) {
-		return new RelationshipImpl(id, elementId, startElementId, endElementId, type, toDriverMap(properties));
+		return new RelationshipImpl(id, elementId, startElementId, endElementId, type,
+				MAP_WRAPPER.apply(asDriverMap(properties)));
 	}
 
 	@Override
@@ -180,8 +260,7 @@ enum ValueFactoryImpl implements ValueFactory {
 		var message = extra.get("message");
 		var messageString = (message != null && message.boltValueType().equals(Type.STRING)) ? message.asString()
 				: null;
-		return new ValueImpl(new UnsupportedType(name, minProtocolVersion.toString(), messageString).asValue(),
-				Type.UNSUPPORTED);
+		return asBoltValue(new UnsupportedType(name, minProtocolVersion.toString(), messageString).asValue());
 	}
 
 	@Override
@@ -189,21 +268,38 @@ enum ValueFactoryImpl implements ValueFactory {
 		return asBoltValue(new UnsupportedDateTimeValue(e));
 	}
 
-	private static Map<String, org.neo4j.jdbc.values.Value> toDriverMap(Map<String, Value> map) {
-		var result = new HashMap<String, org.neo4j.jdbc.values.Value>(map.size());
-		for (var entry : map.entrySet()) {
-			var boltValue = Values.value(entry.getValue());
-			result.put(entry.getKey(), boltValue);
+	/**
+	 * Treats a map of Bolt values as a map of driver values. All values created by this
+	 * factory are driver values, so usually this is just a cast. Only maps containing
+	 * values from other sources are copied.
+	 * @param map a map of Bolt values
+	 * @return a map of driver values
+	 */
+	@SuppressWarnings("unchecked")
+	private static Map<String, org.neo4j.jdbc.values.Value> asDriverMap(Map<String, Value> map) {
+		for (var value : map.values()) {
+			if (!(value instanceof org.neo4j.jdbc.values.Value)) {
+				var result = new HashMap<String, org.neo4j.jdbc.values.Value>(map.size());
+				for (var entry : map.entrySet()) {
+					result.put(entry.getKey(), Values.value(entry.getValue()));
+				}
+				return result;
+			}
 		}
-		return Collections.unmodifiableMap(result);
+		return (Map<String, org.neo4j.jdbc.values.Value>) (Map<String, ?>) map;
 	}
 
+	/**
+	 * All values created through {@link Values} implement the Bolt value API. Only custom
+	 * implementations of {@link org.neo4j.jdbc.values.Value} are converted.
+	 * @param value a driver value
+	 * @return the same value as Bolt value
+	 */
 	static Value asBoltValue(org.neo4j.jdbc.values.Value value) {
-		var type = TYPE_MAP.get(value.getClass());
-		if (type == null && value instanceof BooleanValue) {
-			type = Type.BOOLEAN;
+		if (value instanceof Value boltValue) {
+			return boltValue;
 		}
-		return new ValueImpl(value, type);
+		return (Value) Values.value(value.asObject());
 	}
 
 	record SelfContainedSegment(org.neo4j.jdbc.values.Node start, org.neo4j.jdbc.values.Relationship relationship,
@@ -237,6 +333,7 @@ enum ValueFactoryImpl implements ValueFactory {
 			return String.format("(%s)-[%s:%s]->(%s)", this.start.id(), this.relationship.id(),
 					this.relationship.type(), this.end.id());
 		}
+
 	}
 
 }
