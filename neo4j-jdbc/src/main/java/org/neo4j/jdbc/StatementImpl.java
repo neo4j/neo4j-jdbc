@@ -48,6 +48,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -759,6 +760,10 @@ non-sealed class StatementImpl implements Neo4jStatement {
 	@Override
 	public void addListener(StatementListener statementListener) {
 		this.listeners.add(Objects.requireNonNull(statementListener));
+	}
+
+	void removeListeners(Predicate<? super StatementListener> filter) {
+		this.listeners.removeIf(filter);
 	}
 
 	Class<? extends Statement> getType() {

@@ -18,6 +18,8 @@
  */
 package org.neo4j.jdbc;
 
+import java.util.function.Predicate;
+
 import org.neo4j.jdbc.authn.spi.Authentication;
 import org.neo4j.jdbc.events.ConnectionListener;
 
@@ -44,5 +46,12 @@ interface AuthenticationManager {
 	 * events
 	 */
 	void addListener(ConnectionListener connectionListener);
+
+	/**
+	 * Removes all listeners matching the given predicate.
+	 * @param filter the predicate selecting the listeners to remove
+	 * @since 6.17.0
+	 */
+	void removeListeners(Predicate<? super ConnectionListener> filter);
 
 }

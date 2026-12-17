@@ -1071,13 +1071,34 @@ final class ConnectionImpl implements Neo4jConnection {
 	}
 
 	@Override
-	public void setTracer(Neo4jTracer tracer) {
+	public synchronized void setTracer(Neo4jTracer tracer) {
 		if (tracer != null
-				&& this.listeners.stream().noneMatch(l -> l instanceof Tracing t && t.usingSameTracer(tracer))) {
-			synchronized (this) {
-				var tracingObservationProvider = TracingObservationProvider.of(tracer);
-				this.observationProvider = tracingObservationProvider;
-				this.addListener(new Tracing(tracer, this, tracingObservationProvider));
+				&& this.listeners.stream().anyMatch(l -> l instanceof Tracing t && t.usingSameTracer(tracer))) {
+			return;
+		}
+
+		Predicate<Object> isTracing = Tracing.class::isInstance;
+		this.listeners.removeIf(isTracing);
+		this.authenticationManager.removeListeners(isTracing);
+
+		Tracing tracing = null;
+		if (tracer == null) {
+			this.observationProvider = BoltConnectionObservations.NoopBoltObservationProvider.INSTANCE;
+		}
+		else {
+			var tracingObservationProvider = TracingObservationProvider.of(tracer);
+			tracing = new Tracing(tracer, this, tracingObservationProvider);
+			this.observationProvider = tracingObservationProvider;
+			this.addListener(tracing);
+		}
+
+		purgeClearedStatementReferences();
+		for (var reference : this.trackedStatementReferences) {
+			if (reference.get() instanceof StatementImpl statement) {
+				statement.removeListeners(isTracing);
+				if (tracing != null) {
+					statement.addListener(tracing);
+				}
 			}
 		}
 	}

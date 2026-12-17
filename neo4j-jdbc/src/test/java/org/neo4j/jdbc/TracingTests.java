@@ -23,16 +23,25 @@ import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
 import org.neo4j.bolt.connection.BoltConnection;
 import org.neo4j.jdbc.authn.spi.Authentication;
+import org.neo4j.jdbc.tracing.Neo4jSpan;
 import org.neo4j.jdbc.tracing.Neo4jTracer;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatException;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 class TracingTests {
 
@@ -58,6 +67,82 @@ class TracingTests {
 		var defaultTags = tracing.defaultTags();
 		assertThat(defaultTags.get("server.address")).isEqualTo("localhost");
 		assertThat(defaultTags.get("server.port")).isEqualTo("8888");
+	}
+
+	@Test
+	void newTracerShouldReplacePreviousTracingIncludingExistingStatements() throws Exception {
+		var tracerA = newTracer();
+		var tracerB = newTracer();
+		var connection = newConnection(URI.create("jdbc:neo4j://localhost:8888"));
+
+		connection.setTracer(tracerA);
+		var statementCreatedWithA = connection.createStatement();
+		connection.setTracer(tracerB);
+		var statementCreatedWithB = connection.createStatement();
+
+		for (var statement : List.of(statementCreatedWithA, statementCreatedWithB)) {
+			// The mocked Bolt connection makes execution fail, but only after the
+			// execution span has been started
+			assertThatException().isThrownBy(() -> statement.executeQuery("MATCH (n) RETURN n"));
+		}
+
+		verify(tracerA, never()).start(anyString(), anyMap());
+		verify(tracerB, times(2)).start(anyString(), anyMap());
+	}
+
+	@Test
+	void settingTheSameTracerAgainShouldNotDuplicateTracing() throws Exception {
+		var tracer = newTracer();
+		var connection = newConnection(URI.create("jdbc:neo4j://localhost:8888"));
+
+		connection.setTracer(tracer);
+		connection.setTracer(tracer);
+		var statement = connection.createStatement();
+		assertThatException().isThrownBy(() -> statement.executeQuery("MATCH (n) RETURN n"));
+
+		verify(tracer).start(anyString(), anyMap());
+	}
+
+	@Test
+	void settingNoTracerShouldTurnTracingOff() throws Exception {
+		var tracer = newTracer();
+		var connection = newConnection(URI.create("jdbc:neo4j://localhost:8888"));
+
+		connection.setTracer(tracer);
+		var statementCreatedWhileTracing = connection.createStatement();
+		connection.setTracer(null);
+		var statementCreatedAfterwards = connection.createStatement();
+
+		for (var statement : List.of(statementCreatedWhileTracing, statementCreatedAfterwards)) {
+			assertThatException().isThrownBy(() -> statement.executeQuery("MATCH (n) RETURN n"));
+		}
+
+		verify(tracer, never()).start(anyString(), anyMap());
+	}
+
+	@Test
+	void tracingCanBeTurnedOnAgain() throws Exception {
+		var tracer = newTracer();
+		var connection = newConnection(URI.create("jdbc:neo4j://localhost:8888"));
+
+		connection.setTracer(tracer);
+		var statement = connection.createStatement();
+		connection.setTracer(null);
+		connection.setTracer(tracer);
+		assertThatException().isThrownBy(() -> statement.executeQuery("MATCH (n) RETURN n"));
+
+		verify(tracer).start(anyString(), anyMap());
+	}
+
+	private static ConnectionImpl newConnection(URI databaseUrl) {
+		return new ConnectionImpl(databaseUrl, Authentication::none, auth -> mock(BoltConnection.class), List::of,
+				false, false, false, false, new NoopBookmarkManagerImpl(), Map.of(), 0, "neo4j", null, List.of());
+	}
+
+	private static Neo4jTracer newTracer() {
+		var tracer = mock(Neo4jTracer.class);
+		given(tracer.start(anyString(), anyMap())).willAnswer(invocation -> mock(Neo4jSpan.class));
+		return tracer;
 	}
 
 }

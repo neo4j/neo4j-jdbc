@@ -18,8 +18,10 @@
  */
 package org.neo4j.jdbc.tracing.micrometer;
 
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.BiConsumer;
 
 import io.micrometer.tracing.Span;
@@ -29,6 +31,8 @@ import org.neo4j.jdbc.tracing.Neo4jSpan;
 import org.neo4j.jdbc.tracing.Neo4jTracer;
 
 final class Neo4jTracerImpl implements Neo4jTracer {
+
+	private static final Set<String> ALLOWED_PARENT_HEADERS = Set.of("traceparent", "tracestate");
 
 	private final Tracer tracer;
 
@@ -57,7 +61,12 @@ final class Neo4jTracerImpl implements Neo4jTracer {
 		}
 		var span = builder.start();
 		if (this.propagator != null) {
-			this.propagator.inject(span.context(), null, (carrier, key, value) -> setter.accept(key, value));
+			this.propagator.inject(span.context(), null, (carrier, key, value) -> {
+				var normalizedKey = Objects.requireNonNullElse(key, "").trim().toLowerCase(Locale.ROOT);
+				if (ALLOWED_PARENT_HEADERS.contains(normalizedKey)) {
+					setter.accept(normalizedKey, value);
+				}
+			});
 		}
 		return new Neo4jSpanImpl(span, null);
 	}

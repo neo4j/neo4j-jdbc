@@ -25,6 +25,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 import org.neo4j.jdbc.authn.spi.Authentication;
@@ -114,6 +115,11 @@ final class DefaultAuthenticationManagerImpl implements AuthenticationManager {
 	@Override
 	public void addListener(ConnectionListener connectionListener) {
 		this.listeners.add(Objects.requireNonNull(connectionListener));
+	}
+
+	@Override
+	public void removeListeners(Predicate<? super ConnectionListener> filter) {
+		this.listeners.removeIf(filter);
 	}
 
 	enum State {
