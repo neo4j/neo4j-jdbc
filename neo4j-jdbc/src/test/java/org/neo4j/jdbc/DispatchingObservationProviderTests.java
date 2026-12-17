@@ -19,14 +19,17 @@
 package org.neo4j.jdbc;
 
 import java.net.URI;
+import java.util.function.Supplier;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 import org.neo4j.bolt.connection.BoltProtocolVersion;
 import org.neo4j.bolt.connection.observation.ImmutableObservation;
 import org.neo4j.jdbc.tracing.Neo4jSpan;
 import org.neo4j.jdbc.tracing.Neo4jTracer;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -38,7 +41,7 @@ import static org.mockito.Mockito.verify;
 
 class DispatchingObservationProviderTests {
 
-	private static final BoltProtocolVersion BOLT_VERSION = new BoltProtocolVersion(5, 0);
+	private static final BoltProtocolVersion BOLT_VERSION = new BoltProtocolVersion(6, 2);
 
 	private static final URI HTTP_URI = URI.create("https://localhost:7473/db/neo4j/query/v2");
 
@@ -114,8 +117,14 @@ class DispatchingObservationProviderTests {
 
 	@Test
 	void shouldHaveNoScopeOfItsOwn() {
-		assertThat(this.dispatcher.scopedObservation()).isSameAs(BoltConnectionObservations.NoopObservation.INSTANCE);
-		assertThat(this.dispatcher.supplyInScope(null, () -> "x")).isEqualTo("x");
+		assertThatExceptionOfType(UnsupportedOperationException.class).isThrownBy(this.dispatcher::scopedObservation);
+	}
+
+	void shouldNotSupplyInScope() {
+		var observation = Mockito.mock(ImmutableObservation.class);
+		var stringSupplier = (Supplier<String>) () -> "";
+		assertThatExceptionOfType(UnsupportedOperationException.class)
+			.isThrownBy(() -> this.dispatcher.supplyInScope(observation, stringSupplier));
 	}
 
 	private static Neo4jTracer newTracer() {

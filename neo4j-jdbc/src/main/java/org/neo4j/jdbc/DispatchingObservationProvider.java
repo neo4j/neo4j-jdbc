@@ -61,13 +61,12 @@ enum DispatchingObservationProvider implements ObservationProvider {
 
 	@Override
 	public ImmutableObservation scopedObservation() {
-		// There is no connection-specific scope on the transport level
-		return BoltConnectionObservations.NoopObservation.INSTANCE;
+		throw new UnsupportedOperationException();
 	}
 
 	@Override
 	public <T> T supplyInScope(ImmutableObservation observation, Supplier<T> supplier) {
-		return supplier.get();
+		throw new UnsupportedOperationException();
 	}
 
 }
