@@ -26,6 +26,7 @@ import java.sql.SQLFeatureNotSupportedException;
 import java.sql.Statement;
 import java.sql.Wrapper;
 import java.util.Collections;
+import java.util.List;
 import java.util.Optional;
 import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
@@ -36,6 +37,9 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.neo4j.bolt.connection.SummaryCounters;
+import org.neo4j.jdbc.events.ResultSetListener;
+import org.neo4j.jdbc.events.StatementListener;
+import org.neo4j.jdbc.values.Record;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -43,6 +47,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 
 class StatementImplTests {
 
@@ -76,6 +81,70 @@ class StatementImplTests {
 		then(transactionSupplier).should().getTransaction(Collections.emptyMap());
 		then(transaction).should().runAndPull(query, Collections.emptyMap(), StatementImpl.DEFAULT_FETCH_SIZE, 0);
 		then(transaction).shouldHaveNoMoreInteractions();
+	}
+
+	@Test
+	void replacingListenersShouldApplyToResultSetNotYetConsumed() throws SQLException {
+		var previous = mock(StatementAndResultSetListener.class);
+		var replacement = mock(StatementAndResultSetListener.class);
+		this.statement = statementWithOneRowResult();
+		this.statement.addListener(previous);
+
+		var resultSet = this.statement.executeQuery("query");
+		this.statement.replaceListeners(previous::equals, replacement);
+		resultSet.next();
+		resultSet.close();
+
+		then(replacement).should().onIterationStarted(any());
+		then(replacement).should().onIterationDone(any());
+		then(previous).should(never()).onIterationStarted(any());
+		then(previous).should(never()).onIterationDone(any());
+	}
+
+	@Test
+	void replacingListenersShouldNotApplyToResultSetAlreadyConsumed() throws SQLException {
+		var previous = mock(StatementAndResultSetListener.class);
+		var replacement = mock(StatementAndResultSetListener.class);
+		this.statement = statementWithOneRowResult();
+		this.statement.addListener(previous);
+
+		var resultSet = this.statement.executeQuery("query");
+		resultSet.next();
+		this.statement.replaceListeners(previous::equals, replacement);
+		resultSet.close();
+
+		// The iteration that started with the previous listener must end with it
+		then(previous).should().onIterationStarted(any());
+		then(previous).should().onIterationDone(any());
+		then(replacement).should(never()).onIterationStarted(any());
+		then(replacement).should(never()).onIterationDone(any());
+	}
+
+	@Test
+	void removingListenersShouldApplyToResultSetNotYetConsumed() throws SQLException {
+		var previous = mock(StatementAndResultSetListener.class);
+		this.statement = statementWithOneRowResult();
+		this.statement.addListener(previous);
+
+		var resultSet = this.statement.executeQuery("query");
+		this.statement.replaceListeners(previous::equals, null);
+		resultSet.next();
+		resultSet.close();
+
+		then(previous).should(never()).onIterationStarted(any());
+		then(previous).should(never()).onIterationDone(any());
+	}
+
+	private static StatementImpl statementWithOneRowResult() throws SQLException {
+		var runResponse = mock(Neo4jTransaction.RunResponse.class);
+		var pullResponse = mock(Neo4jTransaction.PullResponse.class);
+		given(pullResponse.records()).willReturn(List.of(mock(Record.class)));
+		var transactionSupplier = mock(Neo4jTransactionSupplier.class);
+		var transaction = mock(Neo4jTransaction.class);
+		given(transactionSupplier.getTransaction(any())).willReturn(transaction);
+		given(transaction.runAndPull("query", Collections.emptyMap(), StatementImpl.DEFAULT_FETCH_SIZE, 0))
+			.willReturn(new Neo4jTransaction.RunAndPullResponses(runResponse, pullResponse));
+		return newStatement(mockConnection(), transactionSupplier);
 	}
 
 	static Connection mockConnection() throws SQLException {
@@ -450,6 +519,10 @@ class StatementImplTests {
 	private interface StatementMethodRunner {
 
 		void run(Statement statement) throws SQLException;
+
+	}
+
+	interface StatementAndResultSetListener extends StatementListener, ResultSetListener {
 
 	}
 

@@ -762,8 +762,23 @@ non-sealed class StatementImpl implements Neo4jStatement {
 		this.listeners.add(Objects.requireNonNull(statementListener));
 	}
 
-	void removeListeners(Predicate<? super StatementListener> filter) {
+	/**
+	 * Removes all listeners matching {@code filter} and adds {@code replacement}. The
+	 * same is done for the current result set, as long as it has not been consumed.
+	 * @param filter the predicate selecting the listeners to remove
+	 * @param replacement an optional listener to add instead
+	 */
+	void replaceListeners(Predicate<Object> filter, StatementListener replacement) {
 		this.listeners.removeIf(filter);
+		if (replacement != null) {
+			this.listeners.add(replacement);
+		}
+		var currentResultSet = this.resultSet;
+		if (currentResultSet != null) {
+			currentResultSet.value()
+				.replaceListenersIfNotStarted(filter,
+						(replacement instanceof ResultSetListener resultSetListener) ? resultSetListener : null);
+		}
 	}
 
 	Class<? extends Statement> getType() {

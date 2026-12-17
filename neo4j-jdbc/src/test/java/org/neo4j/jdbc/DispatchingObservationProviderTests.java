@@ -120,6 +120,7 @@ class DispatchingObservationProviderTests {
 		assertThatExceptionOfType(UnsupportedOperationException.class).isThrownBy(this.dispatcher::scopedObservation);
 	}
 
+	@Test
 	void shouldNotSupplyInScope() {
 		var observation = Mockito.mock(ImmutableObservation.class);
 		var stringSupplier = (Supplier<String>) () -> "";

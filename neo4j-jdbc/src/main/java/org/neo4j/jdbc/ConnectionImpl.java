@@ -1095,10 +1095,8 @@ final class ConnectionImpl implements Neo4jConnection {
 		purgeClearedStatementReferences();
 		for (var reference : this.trackedStatementReferences) {
 			if (reference.get() instanceof StatementImpl statement) {
-				statement.removeListeners(isTracing);
-				if (tracing != null) {
-					statement.addListener(tracing);
-				}
+				// Also applies to the statement's result set, unless already consumed
+				statement.replaceListeners(isTracing, tracing);
 			}
 		}
 	}
