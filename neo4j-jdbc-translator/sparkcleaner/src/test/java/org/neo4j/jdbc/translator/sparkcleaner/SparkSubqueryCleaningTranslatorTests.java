@@ -130,10 +130,6 @@ class SparkSubqueryCleaningTranslatorTests {
 	@MethodSource
 	void shouldDetectParsableCypher(String statement, boolean expectation) {
 
-		var translator = new SparkSubqueryCleaningTranslator(RANDOM_PRECEDENCE);
-
-		// We might want to replace Unicode escape characters in the future
-		// https://github.com/neo-technology/neo4j/blob/dev/public/community/cypher/front-end/parser/common/antlr-ast-common/src/main/java/org/neo4j/cypher/internal/parser/lexer/UnicodeEscapeReplacementReader.java
 		assertThat(SparkSubqueryCleaningTranslator.canParseAsCypher5(statement)
 				|| SparkSubqueryCleaningTranslator.canParseAsCypher25(statement))
 			.isEqualTo(expectation);
