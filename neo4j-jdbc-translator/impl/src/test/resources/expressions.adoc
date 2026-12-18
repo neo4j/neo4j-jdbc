@@ -190,15 +190,15 @@ The input
 SELECT
     coalesce(1, 2),
     coalesce(1, 2, 3),
-    nvl(1, 2),
+    nvl(2, 3),
     cast('1' as boolean),
     cast(1 as float),
-    cast(1 as double precision),
-    cast(1 as real),
+    cast(2 as double precision),
+    cast(3 as real),
     cast(1 as tinyint),
-    cast(1 as smallint),
-    cast(1 as int),
-    cast(1 as bigint)
+    cast(2 as smallint),
+    cast(3 as int),
+    cast(4 as bigint)
 ----
 
 will be translated to (see https://neo4j.com/docs/cypher-manual/current/functions/scalar/[Scalar functions]):
@@ -208,15 +208,269 @@ will be translated to (see https://neo4j.com/docs/cypher-manual/current/function
 RETURN
     coalesce(1, 2),
     coalesce(1, 2, 3),
-    coalesce(1, 2),
+    coalesce(2, 3),
     toBoolean('1'),
     toFloat(1),
-    toFloat(1),
-    toFloat(1),
+    toFloat(2),
+    toFloat(3),
     toInteger(1),
-    toInteger(1),
-    toInteger(1),
-    toInteger(1)
+    toInteger(2),
+    toInteger(3),
+    toInteger(4)
+----
+
+=== Temporal functions
+
+The SQL functions returning the current date and time
+
+[source,sql,id=e8_0,name=select_current_temporal_values]
+----
+SELECT
+    current_date,
+    current_time,
+    current_timestamp,
+    now() AS now
+----
+
+are translated into the corresponding https://neo4j.com/docs/cypher-manual/current/functions/temporal/[temporal functions].
+As defined by the SQL standard, both `current_time` and `current_timestamp` create values with time zone:
+
+[source,cypher,id=e8_0_expected]
+----
+RETURN
+    date(),
+    time(),
+    datetime(),
+    datetime() AS now
+----
+
+SQL temporal literals
+
+[source,sql,id=e8_1,name=select_temporal_literals]
+----
+SELECT
+    DATE '2024-01-02',
+    TIME '12:13:14',
+    TIMESTAMP '2024-01-02 12:13:14',
+    TIMESTAMP WITH TIME ZONE '2024-01-02 12:13:14+01:00',
+    TIME WITH TIME ZONE '12:13:14+01:00'
+----
+
+will be translated into calls of the temporal functions with an ISO 8601 formatted string:
+
+[source,cypher,id=e8_1_expected]
+----
+RETURN
+    date('2024-01-02'),
+    localtime('12:13:14'),
+    localdatetime('2024-01-02T12:13:14'),
+    datetime('2024-01-02T12:13:14+01:00'),
+    time('12:13:14+01:00')
+----
+
+Casting to a temporal type
+
+[source,sql,id=e8_2,name=select_temporal_casts]
+----
+SELECT
+    cast('2024-01-02' as date),
+    cast('12:13:14' as time),
+    cast('2024-01-02T12:13:14' as timestamp),
+    cast('2024-01-02T12:13:14+01:00' as timestamp with time zone),
+    cast('12:13:14+01:00' as time with time zone)
+----
+
+uses the same functions, so the casted value must be either a string in a format Neo4j understands or another temporal value:
+
+[source,cypher,id=e8_2_expected]
+----
+RETURN
+    date('2024-01-02'),
+    localtime('12:13:14'),
+    localdatetime('2024-01-02T12:13:14'),
+    datetime('2024-01-02T12:13:14+01:00'),
+    time('12:13:14+01:00')
+----
+
+The fields of a temporal value can be extracted, either with `EXTRACT` or with the dedicated functions such as `year()`:
+
+[source,sql,id=e8_3,name=select_extract_temporal_components]
+----
+SELECT
+    extract(year FROM e.ts),
+    year(e.ts) AS y,
+    extract(quarter FROM e.ts),
+    extract(month FROM e.ts),
+    month(e.ts) AS m,
+    extract(week FROM e.ts),
+    extract(day FROM e.ts),
+    day(e.ts) AS d,
+    extract(day_of_year FROM e.ts),
+    extract(iso_day_of_week FROM e.ts),
+    extract(day_of_week FROM e.ts),
+    extract(hour FROM e.ts),
+    extract(minute FROM e.ts),
+    extract(second FROM e.ts),
+    extract(millisecond FROM e.ts),
+    extract(microsecond FROM e.ts),
+    extract(nanosecond FROM e.ts),
+    extract(decade FROM e.ts),
+    extract(epoch FROM e.ts),
+    extract(timezone FROM e.ts),
+    extract(timezone_hour FROM e.ts),
+    extract(timezone_minute FROM e.ts)
+FROM Events e
+----
+
+They are translated into https://neo4j.com/docs/cypher-manual/current/values-and-types/temporal/#cypher-temporal-accessing-components-temporal-instants[accessing the components of temporal instants].
+SQL counts the days of the week from Sunday (1) to Saturday (7), Neo4j from Monday (1) to Sunday (7), the translation accounts for that.
+The decade is computed from the year. `CENTURY` and `MILLENNIUM` are not supported.
+
+[source,cypher,id=e8_3_expected]
+----
+MATCH (e:Events)
+RETURN
+    e.ts.year,
+    e.ts.year AS y,
+    e.ts.quarter,
+    e.ts.month,
+    e.ts.month AS m,
+    e.ts.week,
+    e.ts.day,
+    e.ts.day AS d,
+    e.ts.ordinalDay,
+    e.ts.dayOfWeek,
+    ((e.ts.dayOfWeek % 7) + 1),
+    e.ts.hour,
+    e.ts.minute,
+    e.ts.second,
+    e.ts.millisecond,
+    e.ts.microsecond,
+    e.ts.nanosecond,
+    (e.ts.year / 10),
+    (e.ts.epochSeconds + (e.ts.nanosecond / 1.0E9)),
+    e.ts.offsetSeconds,
+    (e.ts.offsetSeconds / 3600),
+    ((e.ts.offsetSeconds % 3600) / 60)
+----
+
+=== Formatting and parsing temporal values
+
+`TO_CHAR` with a datetime format model, `TO_DATE` and `TO_TIMESTAMP`
+
+[source,sql,id=e8_4,name=select_formatting_and_parsing_temporals]
+----
+SELECT
+    to_char(e.ts, 'YYYY-MM-DD HH24:MI:SS.FF3 TZH:TZM'),
+    to_char(e.ts, 'FMDD. Month YYYY, Day "at" HH12:MI AM'),
+    to_char(e.ts, ?),
+    to_char(e.ts),
+    to_date('02.01.2024', 'DD.MM.YYYY'),
+    to_date('2024-01-02'),
+    to_timestamp('2024-01-02 12:13:14', 'YYYY-MM-DD HH24:MI:SS')
+FROM Events e
+----
+
+are translated into https://neo4j.com/docs/cypher-manual/current/functions/temporal/format/[`format()`], `date()` and `localdatetime()`, the latter two parsing a string with a pattern.
+Literal format models are converted into the https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/format/DateTimeFormatter.html#patterns[patterns] Neo4j understands.
+All other format models, such as parameters, are passed on as is, so they must already be valid patterns.
+`TO_CHAR` without a format model uses `toString()`, numeric format models are not supported.
+
+[NOTE]
+====
+`format()` is only available in Cypher 25 (since Neo4j 2025.09).
+Neo4j parses strictly: numbers must have the width of the pattern and names of months or days must match the case of the English names (`Jan`, not `JAN`).
+====
+
+[source,cypher,id=e8_4_expected]
+----
+MATCH (e:Events)
+RETURN
+    format(e.ts, 'yyyy-MM-dd HH:mm:ss.SSS xxx'),
+    format(e.ts, "d. MMMM yyyy, EEEE 'at' hh:mm a"),
+    format(e.ts, $1),
+    toString(e.ts),
+    date('02.01.2024', 'dd.MM.yyyy'),
+    date('2024-01-02', 'yyyy-MM-dd'),
+    localdatetime('2024-01-02 12:13:14', 'yyyy-MM-dd HH:mm:ss')
+----
+
+The following elements of format models are supported:
+
+[%header,cols="1,1"]
+|===
+| SQL                | Neo4j
+| `YYYY`, `YY`       | `yyyy`, `yy`
+| `Q`                | `Q`
+| `MM`, `MON`, `MONTH` | `MM`, `MMM`, `MMMM`
+| `DDD`, `DD`        | `DDD`, `dd`
+| `DY`, `DAY`        | `EEE`, `EEEE`
+| `HH24`, `HH12`, `HH` | `HH`, `hh`, `hh`
+| `MI`, `SS`         | `mm`, `ss`
+| `MS`, `US`, `FF1` to `FF9`, `FF` | `SSS`, `SSSSSS`, `S` repeated 1 to 9 times, `SSSSSSSSS`
+| `AM`, `PM`, `A.M.`, `P.M.` | `a`
+| `TZH:TZM`, `TZR`, `TZ` | `xxx`, `VV`, `z`
+| `FM` prefix        | removes padding from the next element
+| `"text"`           | `'text'`
+|===
+
+=== Durations
+
+SQL intervals
+
+[source,sql,id=e9_0,name=select_intervals]
+----
+SELECT
+    INTERVAL '2' YEAR,
+    INTERVAL '1-2' YEAR TO MONTH,
+    INTERVAL '1' DAY,
+    INTERVAL '3' HOUR,
+    INTERVAL '1 02:03:04.5' DAY TO SECOND,
+    INTERVAL '-1 02:00:00' DAY TO SECOND,
+    cast('P1D' as interval)
+----
+
+are translated into https://neo4j.com/docs/cypher-manual/current/functions/temporal/duration/[durations]:
+
+[source,cypher,id=e9_0_expected]
+----
+RETURN
+    duration({years: 2}),
+    duration({years: 1, months: 2}),
+    duration({days: 1}),
+    duration({hours: 3}),
+    duration({days: 1, hours: 2, minutes: 3, seconds: 4, nanoseconds: 500000000}),
+    duration({days: -1, hours: -2}),
+    duration('P1D')
+----
+
+They can be used to do arithmetic with temporal values
+
+[source,sql,id=e9_1,name=select_temporal_arithmetic]
+----
+SELECT
+    e.ts + INTERVAL '1' DAY,
+    e.ts - INTERVAL '1-2' YEAR TO MONTH,
+    date_add(e.ts, INTERVAL '2' DAY),
+    dateadd(month, 3, e.ts),
+    dateadd(week, 2, e.ts),
+    timestampdiff(e.ts, e.created)
+FROM Events e
+----
+
+which works in Cypher the same way.
+The difference between two timestamps is computed with `duration.between`:
+
+[source,cypher,id=e9_1_expected]
+----
+MATCH (e:Events)
+RETURN
+    (e.ts + duration({days: 1})),
+    (e.ts - duration({years: 1, months: 2})),
+    (e.ts + duration({days: 2})),
+    (e.ts + duration({months: 3})),
+    (e.ts + duration({weeks: 2})),
+    duration.between(e.created, e.ts)
 ----
 
 == Query expressions
@@ -288,3 +542,70 @@ RETURN
     CASE WHEN 1 = 2 THEN NULL ELSE 1 END,
     CASE WHEN 1 IS NOT NULL THEN 2 ELSE 3 END
 ----
+
+=== `EXISTS` subqueries
+
+Correlated and uncorrelated subqueries in an `EXISTS` predicate
+
+[source,sql,id=e10_0,name=select_with_exists]
+----
+SELECT m.title
+FROM Movie m
+WHERE EXISTS (
+    SELECT * FROM Person p WHERE p.name = m.director AND born > 1970
+)
+----
+
+are translated into https://neo4j.com/docs/cypher-manual/current/subqueries/existential/[existential subqueries]:
+
+[source,cypher,id=e10_0_expected]
+----
+MATCH (m:Movie)
+WHERE EXISTS { (p:Person) WHERE (p.name = m.director AND p.born > 1970) }
+RETURN m.title
+----
+
+This works with `NOT EXISTS` and joins inside the subquery, too.
+Unqualified columns (such as `born` in the previous example) are resolved against the tables of the subquery.
+The tables in the subquery must use different names or aliases than the tables of the outer query, as they would refer to the same element otherwise in Cypher.
+
+[source,sql,id=e10_1,name=select_with_not_exists]
+----
+SELECT p.name
+FROM Person p
+WHERE NOT EXISTS (
+    SELECT 1 FROM Person d JOIN Movie m ON m.id = d.directed WHERE d.name = p.name AND m.released < 2000
+)
+----
+
+[source,cypher,id=e10_1_expected]
+----
+MATCH (p:Person)
+WHERE NOT (EXISTS { (d:Person)-[directed:DIRECTED]->(m:Movie) WHERE (d.name = p.name AND m.released < 2000) })
+RETURN p.name
+----
+
+=== `COUNT` subqueries
+
+Scalar subqueries that only count rows, either with `count(*)` or with `count(column)`, can be used in projections and predicates
+
+[source,sql,id=e11_0,name=select_with_count_subquery]
+----
+SELECT
+    p.name,
+    (SELECT count(*) FROM Movie m WHERE m.director = p.name) AS directed
+FROM Person p
+WHERE (SELECT count(m.tagline) FROM Movie m WHERE m.director = p.name) > 1
+----
+
+and are translated into https://neo4j.com/docs/cypher-manual/current/subqueries/count/[`COUNT` subqueries].
+Counting a column will add an `IS NOT NULL` condition for that column:
+
+[source,cypher,id=e11_0_expected]
+----
+MATCH (p:Person)
+WHERE COUNT { (m:Movie) WHERE (m.director = p.name AND m.tagline IS NOT NULL) } > 1
+RETURN p.name, COUNT { (m:Movie) WHERE m.director = p.name } AS directed
+----
+
+Other scalar subqueries, or `EXISTS` subqueries with `GROUP BY`, `HAVING`, `LIMIT` or `OFFSET` clauses are not supported.

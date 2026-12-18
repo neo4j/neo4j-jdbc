@@ -118,11 +118,11 @@ The following functionality is supported:
 | `SELECT avg(age) FROM People p GROUP BY name`
 | `MATCH (p:People) WITH avg(p.age) AS \`avg(age)\`, p.name AS __group_col_0 RETURN \`avg(age)\``
 
-| `SELECT percentileCont(age) FROM People p GROUP BY name`
-| `MATCH (p:People) WITH percentileCont(p.age) AS \`percentileCont(age)\`, p.name AS __group_col_0 RETURN \`percentileCont(age)\``
+| `SELECT percentileCont(age, 0.5) AS median FROM People p GROUP BY name`
+| `MATCH (p:People) WITH percentileCont(p.age, 0.5) AS median, p.name AS __group_col_0 RETURN median`
 
-| `SELECT percentileDisc(age) FROM People p GROUP BY name`
-| `MATCH (p:People) WITH percentileDisc(p.age) AS \`percentileDisc(age)\`, p.name AS __group_col_0 RETURN \`percentileDisc(age)\``
+| `SELECT percentileDisc(age, 0.5) AS median FROM People p GROUP BY name`
+| `MATCH (p:People) WITH percentileDisc(p.age, 0.5) AS median, p.name AS __group_col_0 RETURN median`
 
 | `SELECT stDev(age) FROM People p GROUP BY name`
 | `MATCH (p:People) WITH stDev(p.age) AS \`stddev_samp(age)\`, p.name AS __group_col_0 RETURN \`stddev_samp(age)\``

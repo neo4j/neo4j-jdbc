@@ -22,8 +22,12 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.sql.DatabaseMetaData;
 import java.sql.SQLException;
+import java.time.OffsetDateTime;
+import java.time.OffsetTime;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -56,6 +60,8 @@ import java.util.stream.Stream;
 import org.jooq.Asterisk;
 import org.jooq.CreateTableElementListStep;
 import org.jooq.DSLContext;
+import org.jooq.DataType;
+import org.jooq.DatePart;
 import org.jooq.False;
 import org.jooq.Field;
 import org.jooq.Name;
@@ -78,6 +84,8 @@ import org.jooq.impl.DSL;
 import org.jooq.impl.ParserException;
 import org.jooq.impl.QOM;
 import org.jooq.impl.QOM.TableAlias;
+import org.jooq.types.DayToSecond;
+import org.jooq.types.YearToMonth;
 import org.neo4j.cypherdsl.core.AliasedExpression;
 import org.neo4j.cypherdsl.core.Case;
 import org.neo4j.cypherdsl.core.Condition;
@@ -109,6 +117,7 @@ import org.neo4j.cypherdsl.core.StatementBuilder.OngoingReading;
 import org.neo4j.cypherdsl.core.StatementBuilder.OngoingReadingWithWhere;
 import org.neo4j.cypherdsl.core.StatementBuilder.OngoingReadingWithoutWhere;
 import org.neo4j.cypherdsl.core.SymbolicName;
+import org.neo4j.cypherdsl.core.Where;
 import org.neo4j.cypherdsl.core.renderer.GeneralizedRenderer;
 import org.neo4j.cypherdsl.core.renderer.Renderer;
 import org.neo4j.jdbc.translator.spi.Cache;
@@ -224,7 +233,7 @@ final class SqlToCypher implements Translator {
 		try {
 			DSLContext dsl = getDSLContext();
 			Parser parser = dsl.parser();
-			query = parser.parseQuery(sql);
+			query = parse(parser, sql);
 			if (query == null && sql != null && sql.trim().startsWith("//")) {
 				return Renderer.getRenderer(this.config.getRendererConfig(), GeneralizedRenderer.class)
 					.render(Finish.create());
@@ -240,6 +249,65 @@ final class SqlToCypher implements Translator {
 			}
 		}
 		return translate0(query, optionalDatabaseMetaData);
+	}
+
+	/**
+	 * Parses the statement after numbering its indexed placeholders, so that their names
+	 * reflect the order in which JDBC binds them. Falls back to the original statement if
+	 * the numbered one cannot be parsed.
+	 * @param parser the parser to use
+	 * @param sql the statement to parse
+	 * @return the parsed query
+	 */
+	private Query parse(Parser parser, String sql) {
+		if (sql == null) {
+			return parser.parseQuery(sql);
+		}
+		var numbered = IndexedPlaceholders.number(sql,
+				Optional.ofNullable(this.config.getParseNamedParamPrefix())
+					.filter(Predicate.not(String::isBlank))
+					.map(String::trim)
+					.orElse(":"),
+				this.config.getSqlDialect());
+		if (numbered.isEmpty()) {
+			return requireAtMostOneIndexedParameter(parser.parseQuery(sql), sql);
+		}
+		if (!sql.equals(numbered.get())) {
+			try {
+				return parser.parseQuery(numbered.get());
+			}
+			catch (ParserException ignored) {
+				// Parse the original statement, so that errors refer to it
+			}
+		}
+		return parser.parseQuery(sql);
+	}
+
+	/**
+	 * Without numbered placeholders, the parameters are named in the order in which the
+	 * translation visits them, which might not be the order in which JDBC binds them.
+	 * That does only matter with more than one parameter.
+	 * @param query the query parsed from the original statement
+	 * @param sql the original statement
+	 * @return the query
+	 */
+	private static Query requireAtMostOneIndexedParameter(Query query, String sql) {
+		long indexedParameters;
+		try {
+			indexedParameters = query.getParams()
+				.values()
+				.stream()
+				.filter(p -> !p.isInline() && p.getParamName() == null)
+				.count();
+		}
+		catch (RuntimeException ex) {
+			indexedParameters = Long.MAX_VALUE;
+		}
+		if (indexedParameters > 1) {
+			throw new IllegalArgumentException("The positions of the placeholders in `" + sql
+					+ "` cannot be determined reliably, please use named parameters instead");
+		}
+		return query;
 	}
 
 	private String translate0(Query query, DatabaseMetaData databaseMetaData) {
@@ -327,6 +395,19 @@ final class SqlToCypher implements Translator {
 		private final List<Table<?>> tables = new ArrayList<>();
 
 		private final Map<SymbolicName, RelationshipPattern> resolvedRelationships = new HashMap<>();
+
+		/**
+		 * The tables of all queries enclosing the subquery currently being translated,
+		 * innermost first. Empty when not translating a subquery.
+		 */
+		private final Deque<List<Table<?>>> enclosingTables = new ArrayDeque<>();
+
+		/**
+		 * The names bound by all queries enclosing the subquery currently being
+		 * translated (tables, relationships, their start and end nodes and aliases), in
+		 * lower case and innermost first. Empty when not translating a subquery.
+		 */
+		private final Deque<Set<String>> enclosingNames = new ArrayDeque<>();
 
 		private final AtomicBoolean useAliasForVColumn = new AtomicBoolean(true);
 
@@ -1682,7 +1763,8 @@ final class SqlToCypher implements Translator {
 		private Expression expression(Field<?> f, boolean turnUnknownIntoNames) {
 
 			// Registry interception — resolve fields to WITH aliases when in WITH scope
-			if ((f instanceof TableField<?, ?> || Aggregates.isAggregate(f) || f instanceof QOM.FieldAlias<?>)) {
+			if ((f instanceof TableField<?, ?> || Aggregates.isAggregate(f) || f instanceof QOM.FieldAlias<?>)
+					&& !isLocalToSubquery(f)) {
 				String alias = this.aliasRegistry.resolve(f);
 				if (alias != null) {
 					return Cypher.name(alias);
@@ -1691,7 +1773,7 @@ final class SqlToCypher implements Translator {
 
 			if (f instanceof Param<?> p) {
 				if (p.$inline()) {
-					return Cypher.literalOf(p.getValue());
+					return literalOf(p.getValue());
 				}
 				else {
 					String parameterName;
@@ -1716,9 +1798,19 @@ final class SqlToCypher implements Translator {
 					return tableField;
 				}
 
-				// Check if access to relationships has been qualified
-				for (var pattern : this.resolvedRelationships.values()) {
-					if (pattern instanceof Relationship rel) {
+				// Check if access to relationships has been qualified. Fields of the
+				// tables of
+				// a subquery must not be resolved against the relationships of an
+				// enclosing
+				// query.
+				var local = isLocalToSubquery(tf);
+				var boundNames = this.enclosingNames.peek();
+				for (var entry : this.resolvedRelationships.entrySet()) {
+					if (local && boundNames != null
+							&& boundNames.contains(entry.getKey().getValue().toLowerCase(Locale.ROOT))) {
+						continue;
+					}
+					if (entry.getValue() instanceof Relationship rel) {
 						Predicate<String> labelOrTypePredicate = v -> v.equalsIgnoreCase(table.getName());
 						if (rel.getLeft()
 							.getLabels()
@@ -1761,6 +1853,10 @@ final class SqlToCypher implements Translator {
 					return findInScopedColumns(pe, tf).orElseGet(() -> pc.property(tf.getName()));
 				}
 				throw unsupported(tf);
+			}
+			else if (f instanceof QOM.Coerce<?> e) {
+				// Coercion only changes the type jOOQ assumes for a field, not its value
+				return expression(e.$field(), turnUnknownIntoNames);
 			}
 			else if (f instanceof QOM.Add<?> e) {
 				return expression(e.$arg1()).add(expression(e.$arg2()));
@@ -1955,21 +2051,7 @@ final class SqlToCypher implements Translator {
 
 			// Others
 			else if (f instanceof QOM.Cast<?> e) {
-				if (e.$dataType().isString()) {
-					return Cypher.toString(expression(e.$field()));
-				}
-				else if (e.$dataType().isBoolean()) {
-					return Cypher.toBoolean(expression(e.$field()));
-				}
-				else if (e.$dataType().isFloat()) {
-					return Cypher.toFloat(expression(e.$field()));
-				}
-				else if (e.$dataType().isInteger()) {
-					return Cypher.toInteger(expression(e.$field()));
-				}
-				else {
-					throw unsupported(f);
-				}
+				return cast(e);
 			}
 			else if (f instanceof True) {
 				return Cypher.literalTrue();
@@ -2028,21 +2110,45 @@ final class SqlToCypher implements Translator {
 			else if (f instanceof QOM.ArrayGet<?> g && g.$arg1() instanceof TableField<?, ?> tf) {
 				return Cypher.valueAt(expression(tf), expression(g.$arg2()));
 			}
+			// https://neo4j.com/docs/cypher-manual/current/functions/temporal/
+			// The SQL standard defines both CURRENT_TIME and CURRENT_TIMESTAMP with time
+			// zone
+			else if (f instanceof QOM.CurrentDate<?>) {
+				return Cypher.date();
+			}
+			else if (f instanceof QOM.CurrentTime<?>) {
+				return Cypher.time();
+			}
 			else if (f instanceof QOM.CurrentTimestamp<?>) {
-				return Cypher.localdatetime();
+				return Cypher.datetime();
 			}
 			else if (f instanceof QOM.Extract extract) {
-				return switch (extract.$datePart()) {
-					case YEAR -> expression(extract.$field()).property("year");
-					case MONTH -> expression(extract.$field()).property("month");
-					case DAY -> expression(extract.$field()).property("day");
-					case HOUR -> expression(extract.$field()).property("hour");
-					case MINUTE -> expression(extract.$field()).property("minute");
-					case SECOND -> expression(extract.$field()).property("SECOND");
-					case MILLISECOND -> expression(extract.$field()).property("millisecond");
-					default -> throw new IllegalStateException(
-							"Unsupported value for date/time extraction: " + extract.$datePart());
-				};
+				return extract(extract);
+			}
+			// https://neo4j.com/docs/cypher-manual/current/functions/temporal/format/
+			else if (f instanceof QOM.ToChar toChar) {
+				return toChar(toChar);
+			}
+			else if (f instanceof QOM.ToDate toDate) {
+				return parseTemporal("date", toDate.$value(), toDate.$formatMask());
+			}
+			else if (f instanceof QOM.ToTimestamp toTimestamp) {
+				return parseTemporal("localdatetime", toTimestamp.$value(), toTimestamp.$formatMask());
+			}
+
+			// https://neo4j.com/docs/cypher-manual/current/functions/temporal/duration/
+			else if (f instanceof QOM.DateAdd<?> dateAdd) {
+				return dateAdd(dateAdd);
+			}
+			else if (f instanceof QOM.TimestampDiff<?> timestampDiff) {
+				return Cypher.call("duration.between")
+					.withArgs(expression(timestampDiff.$subtrahend()), expression(timestampDiff.$minuend()))
+					.asFunction();
+			}
+
+			// https://neo4j.com/docs/cypher-manual/current/subqueries/count/
+			else if (f instanceof QOM.ScalarSubquery<?> scalarSubquery) {
+				return countSubquery(scalarSubquery.$arg1());
 			}
 			else if (f instanceof QOM.Concat concat) {
 				return concat(concat.$arg1());
@@ -2050,6 +2156,430 @@ final class SqlToCypher implements Translator {
 			else {
 				throw unsupported(f);
 			}
+		}
+
+		/**
+		 * Turns literal values into Cypher literals. SQL temporal literals are parsed by
+		 * jOOQ into JDBC types, they are converted into their {@code java.time}
+		 * equivalents, intervals into durations.
+		 * @param value the literal value to convert
+		 * @return a Cypher literal or function call creating the corresponding value
+		 */
+		private static Expression literalOf(Object value) {
+			if (value instanceof java.sql.Date date) {
+				return Cypher.literalOf(date.toLocalDate());
+			}
+			else if (value instanceof java.sql.Time time) {
+				return Cypher.literalOf(time.toLocalTime());
+			}
+			else if (value instanceof java.sql.Timestamp timestamp) {
+				return Cypher.literalOf(timestamp.toLocalDateTime());
+			}
+			else if (value instanceof OffsetDateTime offsetDateTime) {
+				return Cypher.literalOf(offsetDateTime.toZonedDateTime());
+			}
+			else if (value instanceof OffsetTime offsetTime) {
+				return Cypher.time(offsetTime.toString());
+			}
+			else if (value instanceof DayToSecond dayToSecond) {
+				return duration(dayToSecond.getSign(), "days", dayToSecond.getDays(), "hours", dayToSecond.getHours(),
+						"minutes", dayToSecond.getMinutes(), "seconds", dayToSecond.getSeconds(), "nanoseconds",
+						dayToSecond.getNano());
+			}
+			else if (value instanceof YearToMonth yearToMonth) {
+				return duration(yearToMonth.getSign(), "years", yearToMonth.getYears(), "months",
+						yearToMonth.getMonths());
+			}
+			return Cypher.literalOf(value);
+		}
+
+		/**
+		 * Creates a duration from a map of components, leaving out those that are zero.
+		 * @param sign the sign of the duration
+		 * @param components pairs of component names and their unsigned values
+		 * @return a call to {@code duration()}
+		 */
+		private static Expression duration(int sign, Object... components) {
+			var content = new ArrayList<>();
+			for (int i = 0; i < components.length; i += 2) {
+				var value = (int) components[i + 1];
+				if (value != 0) {
+					content.add(components[i]);
+					content.add(Cypher.literalOf(sign * value));
+				}
+			}
+			if (content.isEmpty()) {
+				content.add("seconds");
+				content.add(Cypher.literalOf(0));
+			}
+			return Cypher.duration(Cypher.mapOf(content.toArray()));
+		}
+
+		// No assigment in there is useless, thank you very much SonarQube.
+		@SuppressWarnings("squid:S1854")
+		private Expression cast(QOM.Cast<?> cast) {
+			var dataType = cast.$dataType();
+			var value = expression(cast.$field());
+			if (dataType.isString()) {
+				return Cypher.toString(value);
+			}
+			else if (dataType.isBoolean()) {
+				return Cypher.toBoolean(value);
+			}
+			else if (dataType.isFloat()) {
+				return Cypher.toFloat(value);
+			}
+			else if (dataType.isInteger()) {
+				return Cypher.toInteger(value);
+			}
+			var temporalValue = temporalCast(dataType, value);
+			if (temporalValue == null) {
+				throw unsupported(cast);
+			}
+			return temporalValue;
+		}
+
+		private static Expression temporalCast(DataType<?> dataType, Expression value) {
+			if (dataType.isDate()) {
+				return Cypher.date(value);
+			}
+			else if (dataType.isTime()) {
+				return Cypher.localtime(value);
+			}
+			else if (dataType.isTimestamp()) {
+				return Cypher.localdatetime(value);
+			}
+			else if (OffsetTime.class.equals(dataType.getType())) {
+				return Cypher.time(value);
+			}
+			else if (OffsetDateTime.class.equals(dataType.getType())) {
+				return Cypher.datetime(value);
+			}
+			else if (dataType.isInterval()) {
+				return Cypher.duration(value);
+			}
+			return null;
+		}
+
+		/**
+		 * Translates {@code EXTRACT} into access of the corresponding component of a
+		 * temporal value, see <a href=
+		 * "https://neo4j.com/docs/cypher-manual/current/values-and-types/temporal/#cypher-temporal-accessing-components-temporal-instants">Accessing
+		 * components of temporal instants</a>.
+		 * @param extract the extract expression
+		 * @return the corresponding Cypher expression
+		 */
+		private Expression extract(QOM.Extract extract) {
+			var value = expression(extract.$field());
+			return switch (extract.$datePart()) {
+				case YEAR -> value.property("year");
+				case QUARTER -> value.property("quarter");
+				case MONTH -> value.property("month");
+				case WEEK -> value.property("week");
+				case DAY -> value.property("day");
+				case DAY_OF_YEAR -> value.property("ordinalDay");
+				case ISO_DAY_OF_WEEK -> value.property("dayOfWeek");
+				// SQL counts from Sunday (1) to Saturday (7), Cypher from Monday (1) to
+				// Sunday (7)
+				case DAY_OF_WEEK -> value.property("dayOfWeek").remainder(Cypher.literalOf(7)).add(Cypher.literalOf(1));
+				case HOUR -> value.property("hour");
+				case MINUTE -> value.property("minute");
+				case SECOND -> value.property("second");
+				case MILLISECOND -> value.property("millisecond");
+				case MICROSECOND -> value.property("microsecond");
+				case NANOSECOND -> value.property("nanosecond");
+				case DECADE -> value.property("year").divide(Cypher.literalOf(10));
+				// SQL includes the fraction of a second
+				case EPOCH -> value.property("epochSeconds")
+					.add(value.property("nanosecond").divide(Cypher.literalOf(1_000_000_000.0)));
+				case TIMEZONE -> value.property("offsetSeconds");
+				case TIMEZONE_HOUR -> value.property("offsetSeconds").divide(Cypher.literalOf(3600));
+				case TIMEZONE_MINUTE ->
+					value.property("offsetSeconds").remainder(Cypher.literalOf(3600)).divide(Cypher.literalOf(60));
+				// Neo4j has no accessors for millennium or century, and computing
+				// them from the year differs between SQL databases
+				default -> throw new IllegalStateException(
+						"Unsupported value for date/time extraction: " + extract.$datePart());
+			};
+		}
+
+		/**
+		 * Translates {@code TO_CHAR} with a format model into Cypher's {@code format()}
+		 * function (Cypher 25 only). Without a format model, the value is converted with
+		 * {@code toString()}, numeric format models are not supported.
+		 * @param toChar the {@code TO_CHAR} expression
+		 * @return the corresponding Cypher expression
+		 */
+		private Expression toChar(QOM.ToChar toChar) {
+			var formatMask = toChar.$formatMask();
+			if (formatMask == null) {
+				return Cypher.toString(expression(toChar.$value()));
+			}
+			if (toChar.$value().getDataType().isNumeric()) {
+				throw unsupported(toChar);
+			}
+			return Cypher.call("format").withArgs(expression(toChar.$value()), formatPattern(formatMask)).asFunction();
+		}
+
+		/**
+		 * Translates {@code TO_DATE} and {@code TO_TIMESTAMP} into the corresponding
+		 * Cypher temporal function, parsing the value with a pattern.
+		 * @param functionName the Cypher function to call
+		 * @param value the value to parse
+		 * @param formatMask the format model, may be {@literal null}
+		 * @return the corresponding Cypher expression
+		 */
+		private Expression parseTemporal(String functionName, Field<String> value, Field<String> formatMask) {
+			var call = Cypher.call(functionName);
+			return ((formatMask != null) ? call.withArgs(expression(value), formatPattern(formatMask))
+					: call.withArgs(expression(value)))
+				.asFunction();
+		}
+
+		/**
+		 * Literal SQL format models are converted into patterns understood by Neo4j, all
+		 * other expressions are passed on as is.
+		 * @param formatMask the format model
+		 * @return a pattern to be used with Neo4j
+		 */
+		private Expression formatPattern(Field<String> formatMask) {
+			if (formatMask instanceof Param<?> p && p.$inline() && p.getValue() instanceof String formatModel) {
+				return Cypher.literalOf(FormatModels.toDateTimeFormatterPattern(formatModel));
+			}
+			return expression(formatMask);
+		}
+
+		// No assigment in there is useless, thank you very much SonarQube.
+		@SuppressWarnings("squid:S1854")
+		private Expression dateAdd(QOM.DateAdd<?> dateAdd) {
+			var date = expression(dateAdd.$date());
+			var interval = dateAdd.$interval();
+			var datePart = dateAdd.$datePart();
+			if (datePart == null && interval.getDataType().isInterval()) {
+				return date.add(expression(interval));
+			}
+			var amount = expression(interval);
+			// Neo4j durations have no quarters
+			if (datePart == DatePart.QUARTER) {
+				return date.add(Cypher.duration(Cypher.mapOf("months", amount.multiply(Cypher.literalOf(3)))));
+			}
+			var component = switch ((datePart != null) ? datePart : DatePart.DAY) {
+				case YEAR -> "years";
+				case MONTH -> "months";
+				case WEEK -> "weeks";
+				case DAY -> "days";
+				case HOUR -> "hours";
+				case MINUTE -> "minutes";
+				case SECOND -> "seconds";
+				case MILLISECOND -> "milliseconds";
+				case MICROSECOND -> "microseconds";
+				case NANOSECOND -> "nanoseconds";
+				default -> throw unsupported(dateAdd);
+			};
+			return date.add(Cypher.duration(Cypher.mapOf(component, amount)));
+		}
+
+		/**
+		 * Translates a correlated or uncorrelated {@code EXISTS} subquery into a Cypher
+		 * {@code EXISTS {}} subquery expression.
+		 * @param select the subquery
+		 * @return an existential subquery
+		 */
+		private Condition existentialSubquery(Select<?> select) {
+			// An aggregate without GROUP BY always produces a row, so the pattern alone
+			// would not reflect the semantics of the subquery. As aggregates can be
+			// nested
+			// in arbitrary expressions, only projections that cannot contain one are
+			// supported
+			if (!select.$select()
+				.stream()
+				.map(ContextAwareStatementBuilder::unwrapAlias)
+				.allMatch(ContextAwareStatementBuilder::cannotContainAggregates)) {
+				throw unsupported(select);
+			}
+			return inSubqueryScope(select, (patterns, where) -> (where != null)
+					? Cypher.exists(patterns, Where.from(where)) : Cypher.exists(patterns));
+		}
+
+		/**
+		 * Translates a scalar subquery that does nothing else but counting rows (via
+		 * {@code count(*)} or {@code count(column)}) into a Cypher {@code COUNT {}}
+		 * subquery expression.
+		 * @param select the subquery
+		 * @return a count subquery
+		 */
+		private Expression countSubquery(Select<?> select) {
+			var selectList = select.$select();
+			var projected = (selectList.size() == 1) ? unwrapAlias(selectList.get(0)) : null;
+			if (!(projected instanceof QOM.Count count) || count.$distinct()) {
+				throw unsupported(select);
+			}
+
+			var field = count.$field();
+			var countsRows = field == null || field instanceof Asterisk || "*".equals(field.toString())
+					|| (field instanceof Param<?> p && p.$inline() && p.getValue() != null);
+			var filter = count.$filterWhere();
+			return inSubqueryScope(select, (patterns, where) -> {
+				var condition = where;
+				// count(...) FILTER (WHERE ...) only counts the rows matching the filter
+				if (filter != null) {
+					var filterCondition = condition(filter);
+					condition = (condition != null) ? condition.and(filterCondition) : filterCondition;
+				}
+				if (!countsRows) {
+					var isNotNull = expression(field).isNotNull();
+					condition = (condition != null) ? condition.and(isNotNull) : isNotNull;
+				}
+				return Cypher.count(patterns, (condition != null) ? Where.from(condition) : null);
+			});
+		}
+
+		/**
+		 * Resolves the tables of a subquery and its {@code WHERE} clause in a new scope,
+		 * so that unqualified columns are resolved against the tables of the subquery,
+		 * while qualified columns of the outer query can still be referenced.
+		 * @param select the subquery
+		 * @param builder the builder of the final subquery expression, will be called
+		 * inside the scope of the subquery
+		 * @param <T> the type of the subquery expression
+		 * @return the subquery expression
+		 */
+		private <T> T inSubqueryScope(Select<?> select, BiFunction<List<PatternElement>, Condition, T> builder) {
+			if (select.$from().isEmpty() || !select.$groupBy().isEmpty() || select.$having() != null
+					|| select.$limit() != null || select.$offset() != null) {
+				throw unsupported(select);
+			}
+
+			var subqueryTables = unnestFromClause(select.$from(), false, (table, partOfJoin) -> {
+				if (isCbv(CbvPointer.of(table))) {
+					throw new IllegalArgumentException("Cypher-backed views cannot be used in subqueries");
+				}
+			});
+			var tableNames = Stream.concat(this.tables.stream(), this.enclosingTables.stream().flatMap(List::stream))
+				.map(SqlToCypher.ContextAwareStatementBuilder::nameInScope)
+				.collect(Collectors.toSet());
+			var boundNames = boundNames(tableNames);
+			for (var table : subqueryTables) {
+				var name = nameInScope(table);
+				if (tableNames.contains(name)) {
+					throw new IllegalArgumentException("Table " + table
+							+ " in subquery shadows a table of the outer query, please use distinct aliases");
+				}
+				if (boundNames.contains(name)) {
+					throw new IllegalArgumentException("Table " + table
+							+ " in subquery shadows a relationship or an alias of the outer query, please use distinct aliases");
+				}
+			}
+
+			var outerTables = new ArrayList<>(this.tables);
+			var outerRelationships = new HashMap<>(this.resolvedRelationships);
+			this.enclosingTables.push(outerTables);
+			this.enclosingNames.push(boundNames);
+			try {
+				this.tables.clear();
+				this.tables.addAll(subqueryTables);
+				var patterns = select.$from().stream().flatMap(t -> resolveTableOrJoin(t).stream()).toList();
+				var where = (select.$where() != null) ? condition(select.$where()) : null;
+				return builder.apply(patterns, where);
+			}
+			finally {
+				this.enclosingNames.pop();
+				this.enclosingTables.pop();
+				this.tables.clear();
+				this.tables.addAll(outerTables);
+				this.resolvedRelationships.clear();
+				this.resolvedRelationships.putAll(outerRelationships);
+			}
+		}
+
+		/**
+		 * Collects all names that are bound in the current scope: the tables of the
+		 * current and all enclosing queries, the relationships and their start and end
+		 * nodes, and the aliases of the current query.
+		 * @param tableNames the names of all tables in scope
+		 * @return the names bound in the current scope, in lower case
+		 */
+		private Set<String> boundNames(Set<String> tableNames) {
+			var result = new HashSet<>(tableNames);
+			var enclosing = this.enclosingNames.peek();
+			if (enclosing != null) {
+				result.addAll(enclosing);
+			}
+			this.resolvedRelationships.forEach((name, pattern) -> {
+				result.add(name.getValue().toLowerCase(Locale.ROOT));
+				if (pattern instanceof Relationship relationship) {
+					Stream.of(relationship.getLeft(), relationship.getRight())
+						.flatMap(node -> node.getSymbolicName().stream())
+						.forEach(node -> result.add(node.getValue().toLowerCase(Locale.ROOT)));
+				}
+			});
+			this.aliasRegistry.aliases().forEach(alias -> result.add(alias.toLowerCase(Locale.ROOT)));
+			return Set.copyOf(result);
+		}
+
+		/**
+		 * Creates a name for a generated element, such as a relationship named after its
+		 * type or the start and end node of a relationship table. Inside a subquery, the
+		 * name must not be one that is already bound by an enclosing query, as Cypher
+		 * would then refer to the element of the enclosing query. A name with a suffix
+		 * must also not be the name of one of the tables of the subquery, while the name
+		 * itself might be the name of the very table the element is created for.
+		 * @param name the name to use if it is not bound
+		 * @return a name that is not bound
+		 */
+		private String unboundName(String name) {
+			var boundNames = this.enclosingNames.peek();
+			if (boundNames == null) {
+				return name;
+			}
+			var tableNames = this.tables.stream()
+				.map(ContextAwareStatementBuilder::nameInScope)
+				.collect(Collectors.toSet());
+			var result = name;
+			var counter = 1;
+			while (boundNames.contains(result.toLowerCase(Locale.ROOT))
+					|| (counter > 1 && tableNames.contains(result.toLowerCase(Locale.ROOT)))) {
+				result = name + "_" + (++counter);
+			}
+			return result;
+		}
+
+		private static String nameInScope(Table<?> table) {
+			var name = (table instanceof TableAlias<?> ta && !ta.$alias().empty()) ? ta.$alias().last()
+					: table.getName();
+			return Objects.requireNonNull(name).toLowerCase(Locale.ROOT);
+		}
+
+		/**
+		 * Checks whether a field belongs to one of the tables of the subquery currently
+		 * being translated. Such a field must not be resolved against the aliases of the
+		 * enclosing query.
+		 * @param field the field to check
+		 * @return {@literal true} if a subquery is being translated and the field belongs
+		 * to one of its tables
+		 */
+		private boolean isLocalToSubquery(Field<?> field) {
+			if (this.enclosingTables.isEmpty() || !(field instanceof TableField<?, ?> tableField)) {
+				return false;
+			}
+			var table = tableField.getTable();
+			if (table == null || table.getName() == null) {
+				return true;
+			}
+			var name = table.getName().toLowerCase(Locale.ROOT);
+			return Stream
+				.concat(this.tables.stream(),
+						this.enclosingTables.stream().limit(this.enclosingTables.size() - 1L).flatMap(List::stream))
+				.anyMatch(t -> nameInScope(t).equals(name) || name.equalsIgnoreCase(t.getName()));
+		}
+
+		private static boolean cannotContainAggregates(SelectFieldOrAsterisk field) {
+			return field instanceof Asterisk || field instanceof QualifiedAsterisk || field instanceof Param<?>
+					|| field instanceof TableField<?, ?>;
+		}
+
+		private static SelectFieldOrAsterisk unwrapAlias(SelectFieldOrAsterisk field) {
+			return (field instanceof QOM.FieldAlias<?> fa) ? fa.$aliased() : field;
 		}
 
 		private Expression concat(@SuppressWarnings("squid:S1452") List<? extends Field<?>> args) {
@@ -2184,6 +2714,9 @@ final class SqlToCypher implements Translator {
 				else if (c instanceof QOM.Contains<?> contains) {
 					return Cypher.contains(expression(contains.$arg1()), expression(contains.$arg2()));
 				}
+				else if (c instanceof QOM.Exists exists) {
+					return existentialSubquery(exists.$query());
+				}
 				else {
 					throw unsupported(c);
 				}
@@ -2289,8 +2822,9 @@ final class SqlToCypher implements Translator {
 						else if ("RELATIONSHIP".equals(type)) {
 							var definition = resultSet.getString("REMARKS").split("\n");
 							relationship = Cypher.node(definition[0])
-								.named(NODE_NAME_START)
-								.relationshipTo(Cypher.node(definition[2]).named(NODE_NAME_END), definition[1])
+								.named(unboundName(NODE_NAME_START))
+								.relationshipTo(Cypher.node(definition[2]).named(unboundName(NODE_NAME_END)),
+										definition[1])
 								.named(symbolicName);
 						}
 					}
@@ -2304,8 +2838,9 @@ final class SqlToCypher implements Translator {
 				var matcher = this.relationshipPattern.matcher(primaryLabel);
 				if (matcher.matches()) {
 					relationship = Cypher.node(namedGroupOrIndex(matcher, NG_START, 1))
-						.named(NODE_NAME_START)
-						.relationshipTo(Cypher.node(namedGroupOrIndex(matcher, NG_END, 2)).named(NODE_NAME_END),
+						.named(unboundName(NODE_NAME_START))
+						.relationshipTo(
+								Cypher.node(namedGroupOrIndex(matcher, NG_END, 2)).named(unboundName(NODE_NAME_END)),
 								namedGroupOrIndex(matcher, NG_RELTYPE, 3))
 						.named(symbolicName);
 				}
@@ -2370,7 +2905,7 @@ final class SqlToCypher implements Translator {
 			}
 
 			if (relSymbolicName == null && relType != null) {
-				relSymbolicName = symbolicName(relType);
+				relSymbolicName = symbolicName(unboundName(relType));
 			}
 
 			PatternElement rhs = resolveTableOrJoin(joinTable.$table2()).get(0);

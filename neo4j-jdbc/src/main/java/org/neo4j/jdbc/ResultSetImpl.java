@@ -65,6 +65,7 @@ import java.util.logging.Logger;
 
 import org.neo4j.jdbc.Neo4jException.GQLError;
 import org.neo4j.jdbc.Neo4jTransaction.PullResponse;
+import org.neo4j.jdbc.Neo4jTransaction.ResultSummary;
 import org.neo4j.jdbc.Neo4jTransaction.RunResponse;
 import org.neo4j.jdbc.events.Neo4jEvent;
 import org.neo4j.jdbc.events.ResultSetListener;
@@ -111,6 +112,8 @@ final class ResultSetImpl implements Neo4jResultSet {
 
 	private final Cursor cursor;
 
+	private final Warnings warnings = new Warnings();
+
 	private Value value;
 
 	private boolean closed;
@@ -137,6 +140,7 @@ final class ResultSetImpl implements Neo4jResultSet {
 		this.cursor = Cursor.of(Objects.requireNonNull(transaction), Objects.requireNonNull(runResponse),
 				(maxRowLimit > 0) ? maxRowLimit : -1, fetchSize, Objects.requireNonNull(batchPullResponse),
 				this::onNextBatch);
+		collectWarnings(batchPullResponse);
 
 		var sampleRecord = this.cursor.getSampleRecord();
 		this.keys = (sampleRecord != null) ? sampleRecord.keys() : runResponse.keys();
@@ -185,12 +189,19 @@ final class ResultSetImpl implements Neo4jResultSet {
 		if (this.closed) {
 			throw new Neo4jException(withReason("This result set is closed"));
 		}
-		if (this.beforeFirst.compareAndSet(true, false) && !this.openedEventFired) {
+		var wasBeforeFirst = this.beforeFirst.compareAndSet(true, false);
+		if (wasBeforeFirst && !this.openedEventFired) {
 			Events.notify(this.listeners, listener -> listener
 				.onIterationStarted(new IterationStartedEvent(Long.toString(System.identityHashCode(this)))));
 			this.openedEventFired = true;
 		}
+		// Warnings that have been reported for the current row, the warnings of the
+		// initial batch belong to the first row
+		var lastWarningOfCurrentRow = wasBeforeFirst ? null : this.warnings.last();
 		var result = this.cursor.next();
+		if (result && lastWarningOfCurrentRow != null) {
+			this.warnings.clearUpTo(lastWarningOfCurrentRow);
+		}
 		if (result) {
 			// this.currentRecord = this.cursor.getCurrentRecord();
 			if (!this.first.compareAndSet(null, true)) {
@@ -210,7 +221,12 @@ final class ResultSetImpl implements Neo4jResultSet {
 		return result;
 	}
 
-	void onNextBatch() {
+	private void collectWarnings(PullResponse pullResponse) {
+		pullResponse.resultSummary().map(ResultSummary::warnings).ifPresent(w -> w.forEach(this.warnings));
+	}
+
+	void onNextBatch(PullResponse pullResponse) {
+		collectWarnings(pullResponse);
 		Events.notify(this.listeners, listener -> listener.on(new Neo4jEvent(Neo4jEvent.Type.PULLED_NEXT_BATCH,
 				Map.of("source", this.getClass(), "id", Long.toString(System.identityHashCode(this))))));
 	}
@@ -447,13 +463,12 @@ final class ResultSetImpl implements Neo4jResultSet {
 
 	@Override
 	public SQLWarning getWarnings() {
-		// warnings are not supported
-		return null;
+		return this.warnings.get();
 	}
 
 	@Override
 	public void clearWarnings() {
-		// warnings are not supported
+		this.warnings.clear();
 	}
 
 	@Override

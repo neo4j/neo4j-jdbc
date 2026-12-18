@@ -19,6 +19,7 @@
 package org.neo4j.jdbc;
 
 import java.sql.SQLException;
+import java.sql.SQLWarning;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -102,7 +103,22 @@ interface Neo4jTransaction {
 
 	}
 
-	record ResultSummary(SummaryCounters counters) {
+	/**
+	 * Summary of a result.
+	 *
+	 * @param counters the counters of the result
+	 * @param warnings warnings and informational statuses the server sent with the
+	 * summary
+	 */
+	record ResultSummary(SummaryCounters counters, List<SQLWarning> warnings) {
+
+		public ResultSummary {
+			warnings = (warnings != null) ? List.copyOf(warnings) : List.of();
+		}
+
+		ResultSummary(SummaryCounters counters) {
+			this(counters, List.of());
+		}
 	}
 
 	interface RunResponse {
