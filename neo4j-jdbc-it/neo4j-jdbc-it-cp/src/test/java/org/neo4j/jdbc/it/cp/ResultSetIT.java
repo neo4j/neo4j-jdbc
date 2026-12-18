@@ -43,6 +43,8 @@ import org.junit.jupiter.api.condition.EnabledIf;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.neo4j.jdbc.GqlStatusObject;
 import org.neo4j.jdbc.values.BooleanValue;
 import org.neo4j.jdbc.values.BytesValue;
 import org.neo4j.jdbc.values.DateTimeValue;
@@ -82,6 +84,69 @@ class ResultSetIT extends IntegrationTestBase {
 				ints.add(rs.getInt("n"));
 			}
 			assertThat(ints).containsExactly(1, 2, 3, 4);
+		}
+	}
+
+	@Test
+	void gqlWarningsShouldBeRetrievableAsSqlWarnings() throws SQLException {
+		try (var connection = getConnection();
+				var stmt = connection.createStatement();
+				var rs = stmt.executeQuery("MATCH (n:DoesNotExists) RETURN n")) {
+			assertThat(rs.next()).isFalse();
+
+			var warning = rs.getWarnings();
+			assertThat((Object) warning).isNotNull();
+			assertThat(warning.getSQLState()).isEqualTo("01N50");
+			assertThat(warning.getMessage()).containsIgnoringCase("label does not exist");
+			assertThat((Object) warning).isInstanceOf(GqlStatusObject.class);
+			var gqlStatusObject = (GqlStatusObject) warning;
+			assertThat(gqlStatusObject.gqlStatus()).isEqualTo("01N50");
+			assertThat(gqlStatusObject.diagnosticRecord()).containsEntry("_severity", "WARNING")
+				.containsEntry("_classification", "UNRECOGNIZED");
+			assertThat((Object) warning.getNextWarning()).isNull();
+
+			rs.clearWarnings();
+			assertThat((Object) rs.getWarnings()).isNull();
+		}
+	}
+
+	@ParameterizedTest
+	@ValueSource(ints = { 1, 1000 })
+	void gqlWarningsShouldBeClearedWhenANewRowIsRead(int fetchSize) throws SQLException {
+		var rowsWithWarnings = new ArrayList<Integer>();
+		try (var connection = getConnection(); var stmt = connection.createStatement()) {
+			stmt.setFetchSize(fetchSize);
+			try (var rs = stmt.executeQuery("UNWIND range(1, 3) AS i OPTIONAL MATCH (n:DoesNotExists) RETURN i, n")) {
+				while (rs.next()) {
+					var warning = rs.getWarnings();
+					if (warning != null) {
+						assertThat(warning.getSQLState()).isEqualTo("01N50");
+						assertThat((Object) warning.getNextWarning()).isNull();
+						rowsWithWarnings.add(rs.getInt("i"));
+					}
+				}
+				if (fetchSize == 1) {
+					// The warning arrives with the last batch and stays after the last
+					// row
+					assertThat(rowsWithWarnings).containsExactly(3);
+					assertThat((Object) rs.getWarnings()).isNotNull();
+				}
+				else {
+					// The warning arrives with the first and only batch
+					assertThat(rowsWithWarnings).containsExactly(1);
+					assertThat((Object) rs.getWarnings()).isNull();
+				}
+			}
+		}
+	}
+
+	@Test
+	void resultSetsWithoutGqlWarningsShouldNotHaveSqlWarnings() throws SQLException {
+		try (var rs = getResultSet()) {
+			while (rs.next()) {
+				assertThat(rs.getInt("n")).isPositive();
+			}
+			assertThat((Object) rs.getWarnings()).isNull();
 		}
 	}
 

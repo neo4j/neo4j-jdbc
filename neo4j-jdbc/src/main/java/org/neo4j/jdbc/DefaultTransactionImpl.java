@@ -330,7 +330,8 @@ final class DefaultTransactionImpl implements Neo4jTransaction {
 	}
 
 	private static ResultSummary asResultSummary(Map<String, Value> metadata) {
-		return new ResultSummary(BoltAdapters.newSummaryCounters(metadata.get("stats")));
+		return new ResultSummary(BoltAdapters.newSummaryCounters(metadata.get("stats")),
+				Neo4jWarning.fromSummaryMetadata(metadata));
 	}
 
 	private static DiscardResponse asDiscardResponse(BasicResponseHandler.Summaries summaries) {

@@ -52,4 +52,28 @@ class Warnings implements Consumer<SQLWarning> {
 		UPDATER.compareAndSet(this, this.value, null);
 	}
 
+	/**
+	 * {@return the last warning of the chain, maybe {@literal null}}
+	 */
+	SQLWarning last() {
+		var current = this.value;
+		while (current != null && current.getNextWarning() != null) {
+			current = current.getNextWarning();
+		}
+		return current;
+	}
+
+	/**
+	 * Removes all warnings up to and including {@code last}, keeping the ones that have
+	 * been added after it.
+	 * @param last the last warning to remove
+	 */
+	void clearUpTo(SQLWarning last) {
+		var current = this.value;
+		if (current == null || last == null) {
+			return;
+		}
+		UPDATER.compareAndSet(this, current, last.getNextWarning());
+	}
+
 }
