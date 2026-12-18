@@ -20,6 +20,7 @@ package org.neo4j.jdbc;
 
 import java.sql.SQLException;
 import java.util.List;
+import java.util.function.Consumer;
 
 import org.neo4j.jdbc.values.Record;
 
@@ -39,11 +40,13 @@ interface Cursor {
 	 * @param remainingRowAllowance maximum number of rows toe be retrieved
 	 * @param fetchSize the fetch size to be used
 	 * @param currentBatchResponse the initial response
-	 * @param onNextBatch a callback that should be invoked when another batch is pulled
+	 * @param onNextBatch a callback that should be invoked with each additional batch
+	 * that is pulled
 	 * @return a new cursor
 	 */
 	static Cursor of(Neo4jTransaction transaction, Neo4jTransaction.RunResponse runResponse, int remainingRowAllowance,
-			int fetchSize, Neo4jTransaction.PullResponse currentBatchResponse, Runnable onNextBatch) {
+			int fetchSize, Neo4jTransaction.PullResponse currentBatchResponse,
+			Consumer<Neo4jTransaction.PullResponse> onNextBatch) {
 		var records = currentBatchResponse.records();
 		var currentBatch = records.iterator();
 		return new BoltCursor(records.isEmpty() ? null : records.get(0), transaction, runResponse,

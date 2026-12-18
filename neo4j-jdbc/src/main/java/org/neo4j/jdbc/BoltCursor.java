@@ -20,6 +20,7 @@ package org.neo4j.jdbc;
 
 import java.sql.SQLException;
 import java.util.Iterator;
+import java.util.function.Consumer;
 
 import org.neo4j.jdbc.Neo4jTransaction.PullResponse;
 import org.neo4j.jdbc.Neo4jTransaction.RunResponse;
@@ -37,7 +38,7 @@ final class BoltCursor extends AbstractCursor {
 
 	private final RunResponse runResponse;
 
-	private final Runnable onNextBatch;
+	private final Consumer<PullResponse> onNextBatch;
 
 	private int fetchSize;
 
@@ -48,7 +49,8 @@ final class BoltCursor extends AbstractCursor {
 	private PullResponse currentBatchResponse;
 
 	BoltCursor(Record sampleRecord, Neo4jTransaction transaction, RunResponse runResponse, int remainingRowAllowance,
-			int fetchSize, PullResponse currentBatchResponse, Iterator<Record> currentBatch, Runnable onNextBatch) {
+			int fetchSize, PullResponse currentBatchResponse, Iterator<Record> currentBatch,
+			Consumer<PullResponse> onNextBatch) {
 		super(sampleRecord);
 
 		this.transaction = transaction;
@@ -66,13 +68,14 @@ final class BoltCursor extends AbstractCursor {
 		if (this.remainingRowAllowance == 0) {
 			return false;
 		}
-		if (this.currentBatch.hasNext()) {
-			return pullNext();
-		}
-		if (this.currentBatchResponse.hasMore()) {
+		// A batch might be empty even though the previous one announced more records, so
+		// keep on pulling until there are records or the server has no more
+		while (!this.currentBatch.hasNext() && this.currentBatchResponse.hasMore()) {
 			this.currentBatchResponse = this.transaction.pull(this.runResponse, calculateFetchSize());
 			this.currentBatch = this.currentBatchResponse.records().iterator();
-			this.onNextBatch.run();
+			this.onNextBatch.accept(this.currentBatchResponse);
+		}
+		if (this.currentBatch.hasNext()) {
 			return pullNext();
 		}
 		this.currentRecord = null;

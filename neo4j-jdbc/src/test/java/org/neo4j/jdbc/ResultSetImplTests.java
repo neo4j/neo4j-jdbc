@@ -34,6 +34,7 @@ import java.sql.Date;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.SQLFeatureNotSupportedException;
+import java.sql.SQLWarning;
 import java.sql.Statement;
 import java.sql.Time;
 import java.sql.Timestamp;
@@ -51,6 +52,7 @@ import java.util.Calendar;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiFunction;
@@ -80,6 +82,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatNoException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
 
@@ -1603,6 +1607,102 @@ class ResultSetImplTests {
 	@SuppressWarnings("unchecked")
 	private static <T> T getDefaultValue(Class<T> clazz) {
 		return (T) Array.get(Array.newInstance(clazz, 1), 0);
+	}
+
+	@Test
+	void warningsOfTheFirstBatchShouldBeClearedWhenTheSecondRowIsRead() throws SQLException {
+		var warning = new SQLWarning("w1");
+		var batch = batch(3, false, warning);
+
+		try (var rs = resultSet(batch, null)) {
+			assertThat((Object) rs.getWarnings()).isSameAs(warning);
+			assertThat(rs.next()).isTrue();
+			assertThat((Object) rs.getWarnings()).isSameAs(warning);
+			assertThat(rs.next()).isTrue();
+			assertThat((Object) rs.getWarnings()).isNull();
+			assertThat(rs.next()).isTrue();
+			assertThat((Object) rs.getWarnings()).isNull();
+			assertThat(rs.next()).isFalse();
+			assertThat((Object) rs.getWarnings()).isNull();
+		}
+	}
+
+	@Test
+	void warningsOfANewBatchShouldBeKeptForItsFirstRow() throws SQLException {
+		var w1 = new SQLWarning("w1");
+		var w2 = new SQLWarning("w2");
+		var batch1 = batch(2, true);
+		var batch2 = batch(2, false, w1, w2);
+
+		try (var rs = resultSet(batch1, batch2)) {
+			assertThat((Object) rs.getWarnings()).isNull();
+			assertThat(rs.next()).isTrue();
+			assertThat((Object) rs.getWarnings()).isNull();
+			assertThat(rs.next()).isTrue();
+			assertThat((Object) rs.getWarnings()).isNull();
+			assertThat(rs.next()).isTrue();
+			assertThat((Object) rs.getWarnings()).isSameAs(w1);
+			assertThat((Object) rs.getWarnings().getNextWarning()).isSameAs(w2);
+			assertThat(rs.next()).isTrue();
+			assertThat((Object) rs.getWarnings()).isNull();
+			assertThat(rs.next()).isFalse();
+		}
+	}
+
+	@Test
+	void warningsShouldBeReplacedByTheWarningsOfTheNextBatch() throws SQLException {
+		var w1 = new SQLWarning("w1");
+		var w2 = new SQLWarning("w2");
+		var batch1 = batch(1, true, w1);
+		var batch2 = batch(1, false, w2);
+
+		try (var rs = resultSet(batch1, batch2)) {
+			assertThat(rs.next()).isTrue();
+			assertThat((Object) rs.getWarnings()).isSameAs(w1);
+			assertThat(rs.next()).isTrue();
+			assertThat((Object) rs.getWarnings()).isSameAs(w2);
+			assertThat((Object) rs.getWarnings().getNextWarning()).isNull();
+		}
+	}
+
+	@Test
+	void warningsShouldBeKeptWhenNoFurtherRowIsRead() throws SQLException {
+		var warning = new SQLWarning("w1");
+		var batch1 = batch(2, true);
+		var batch2 = batch(1, false, warning);
+
+		try (var rs = resultSet(batch1, batch2)) {
+			assertThat(rs.next()).isTrue();
+			assertThat(rs.next()).isTrue();
+			assertThat(rs.next()).isTrue();
+			assertThat(rs.next()).isFalse();
+			assertThat((Object) rs.getWarnings()).isSameAs(warning);
+		}
+	}
+
+	private static Neo4jTransaction.PullResponse batch(int numberOfRecords, boolean hasMore, SQLWarning... warnings) {
+		var records = Stream.generate(() -> {
+			var record = mock(Record.class);
+			given(record.size()).willReturn(1);
+			given(record.keys()).willReturn(List.of(LABEL));
+			return record;
+		}).limit(numberOfRecords).toList();
+
+		var pullResponse = mock(Neo4jTransaction.PullResponse.class);
+		given(pullResponse.records()).willReturn(records);
+		given(pullResponse.hasMore()).willReturn(hasMore);
+		given(pullResponse.resultSummary()).willReturn((warnings.length == 0) ? Optional.empty()
+				: Optional.of(new Neo4jTransaction.ResultSummary(null, List.of(warnings))));
+		return pullResponse;
+	}
+
+	private static ResultSet resultSet(Neo4jTransaction.PullResponse firstBatch,
+			Neo4jTransaction.PullResponse nextBatch) throws SQLException {
+		var transaction = mock(Neo4jTransaction.class);
+		given(transaction.pull(any(), anyLong())).willReturn(nextBatch);
+		var runResponse = mock(Neo4jTransaction.RunResponse.class);
+		given(runResponse.keys()).willReturn(List.of(LABEL));
+		return new ResultSetImpl(mock(StatementImpl.class), 0, transaction, runResponse, firstBatch, 1000, 0);
 	}
 
 	private ResultSet emptyResultSet() {
