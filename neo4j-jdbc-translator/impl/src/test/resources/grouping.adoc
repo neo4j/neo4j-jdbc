@@ -118,11 +118,11 @@ The following functionality is supported:
 | `SELECT avg(age) FROM People p GROUP BY name`
 | `MATCH (p:People) WITH avg(p.age) AS \`avg(age)\`, p.name AS __group_col_0 RETURN \`avg(age)\``
 
-| `SELECT percentileCont(age) FROM People p GROUP BY name`
-| `MATCH (p:People) WITH percentileCont(p.age) AS \`percentileCont(age)\`, p.name AS __group_col_0 RETURN \`percentileCont(age)\``
+| `SELECT percentileCont(age, 0.5) AS median FROM People p GROUP BY name`
+| `MATCH (p:People) WITH percentileCont(p.age, 0.5) AS median, p.name AS __group_col_0 RETURN median`
 
-| `SELECT percentileDisc(age) FROM People p GROUP BY name`
-| `MATCH (p:People) WITH percentileDisc(p.age) AS \`percentileDisc(age)\`, p.name AS __group_col_0 RETURN \`percentileDisc(age)\``
+| `SELECT percentileDisc(age, 0.5) AS median FROM People p GROUP BY name`
+| `MATCH (p:People) WITH percentileDisc(p.age, 0.5) AS median, p.name AS __group_col_0 RETURN median`
 
 | `SELECT stDev(age) FROM People p GROUP BY name`
 | `MATCH (p:People) WITH stDev(p.age) AS \`stddev_samp(age)\`, p.name AS __group_col_0 RETURN \`stddev_samp(age)\``
@@ -169,6 +169,27 @@ The following functionality is supported:
 
 | `SELECT DISTINCT name FROM People p GROUP BY name HAVING count(*) > 5`
 | `MATCH (p:People) WITH p.name AS name, count(*) AS __having_col_0 WHERE __having_col_0 > 5 RETURN DISTINCT name`
+|===
+
+== Aliases are only in scope after the `WITH` clause
+
+The aliases of the projection are defined by the generated `WITH` clause, so they can be used in the `HAVING` condition, but not in the `WITH` clause itself, for example in correlated subqueries or aggregates only used in `HAVING`.
+
+[translation_table,id=groupingAliasScope]
+|===
+|SQL | Cypher equivalent
+
+| `SELECT p.name AS name, (SELECT count(*) FROM Movie m WHERE m.director = p.name) AS c FROM People p GROUP BY p.name HAVING count(*) > 0`
+| `MATCH (p:People) WITH p.name AS name, COUNT { (m:Movie) WHERE m.director = p.name } AS c, count(*) AS __having_col_0 WHERE __having_col_0 > 0 RETURN name, c`
+
+| `SELECT p.age AS age, count(*) AS c FROM People p GROUP BY p.age HAVING max(p.age) > 1`
+| `MATCH (p:People) WITH p.age AS age, count(*) AS c, max(p.age) AS __having_col_0 WHERE __having_col_0 > 1 RETURN age, c`
+
+| `SELECT p.name AS name, count(*) AS c FROM People p GROUP BY p.name HAVING (SELECT count(*) FROM Movie m WHERE m.director = p.name) > 0`
+| `MATCH (p:People) WITH p.name AS name, count(*) AS c WHERE COUNT { (m:Movie) WHERE m.director = name } > 0 RETURN name, c`
+
+| `SELECT count(*) AS c FROM People p HAVING to_char(max(p.born), 'YYYY') = '2024'`
+| `MATCH (p:People) WITH count(*) AS c, max(p.born) AS __having_col_0 WHERE format(__having_col_0, 'yyyy') = '2024' RETURN c`
 |===
 
 == All supported clauses combined

@@ -52,8 +52,6 @@ class ParameterNameGeneratorTests {
 					$   | INSERT INTO Movie (a, b, c, d) VALUES($1, $2, $a, $3) | CREATE (movie:`Movie` {a: $1, b: $2, c: $a, d: $3})
 					$   | INSERT INTO Movie (a, b, c, d) VALUES($1, $2, $3, $4) | CREATE (movie:`Movie` {a: $1, b: $2, c: $3, d: $4})
 					$   | INSERT INTO Movie (a, b, c, d) VALUES($1, $2, $4, $3) | CREATE (movie:`Movie` {a: $1, b: $2, c: $4, d: $3})
-					$   | INSERT INTO Movie (a, b, c, d) VALUES($1, $2, ?, ?)   | CREATE (movie:`Movie` {a: $1, b: $2, c: $3, d: $4})
-					$   | INSERT INTO Movie (a, b, c, d) VALUES($2, $1, ?, ?)   | CREATE (movie:`Movie` {a: $2, b: $1, c: $3, d: $4})
 					n/a | INSERT INTO Movie (a, b, c, d) VALUES(:1, :2, :a, :3) | CREATE (movie:`Movie` {a: $1, b: $2, c: $a, d: $3})
 					n/a | INSERT INTO Movie (a, b, c, d) VALUES(?, ?, ?, ?)     | CREATE (movie:`Movie` {a: $1, b: $2, c: $3, d: $4})
 					""")
