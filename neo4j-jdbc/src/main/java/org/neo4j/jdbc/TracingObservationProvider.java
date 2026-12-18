@@ -60,14 +60,14 @@ final class TracingObservationProvider implements ObservationProvider, Tracing.S
 	}
 
 	@Override
-	@SuppressWarnings("try")
 	public BoltExchangeObservation boltExchange(ImmutableObservation observationParent, String host, int port,
 			BoltProtocolVersion boltVersion, BiConsumer<String, String> setter) {
 		if (observationParent instanceof TracingObservation tracingObservation) {
 			var span = tracingObservation.span();
 			var spanId = span.spanId();
 			if (isManagedSpan(spanId)) {
-				try (var scope = this.tracer.withSpan(span)) {
+				try (@SuppressWarnings("try")
+				var ignored = this.tracer.withSpan(span)) {
 					return new TracingBoltExchangeObservation(this.tracer.startClientWithoutScope("bolt exchange",
 							createBoltTags(host, port, boltVersion), setter));
 				}
@@ -87,7 +87,6 @@ final class TracingObservationProvider implements ObservationProvider, Tracing.S
 	}
 
 	@Override
-	@SuppressWarnings("try")
 	public HttpExchangeObservation httpExchange(ImmutableObservation observationParent, URI uri, String method,
 			String uriTemplate, BiConsumer<String, String> setter) {
 		if (observationParent != null) {
@@ -95,7 +94,8 @@ final class TracingObservationProvider implements ObservationProvider, Tracing.S
 				var span = tracingObservation.span();
 				var spanId = span.spanId();
 				if (isManagedSpan(spanId)) {
-					try (var scope = this.tracer.withSpan(span)) {
+					try (@SuppressWarnings("try")
+					var ignored = this.tracer.withSpan(span)) {
 						return new TracingHttpExchangeObservation(
 								this.tracer.startClientWithoutScope(method, createHttpTags(uri, method), setter));
 					}
