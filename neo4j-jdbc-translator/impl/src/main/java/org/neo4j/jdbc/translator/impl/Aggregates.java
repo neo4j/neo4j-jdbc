@@ -35,8 +35,10 @@ final class Aggregates implements Iterable<Field<?>> {
 	 * {@code =}, {@code <>}, {@code IS DISTINCT FROM}, {@code IS NOT DISTINCT FROM}),
 	 * {@code BETWEEN}, {@code IS NULL}, {@code IS NOT NULL}, {@code IN}, {@code NOT IN},
 	 * {@code LIKE}, {@code NOT LIKE}, {@code LIKE} (case-insensitive), {@code NOT LIKE}
-	 * (case-insensitive), and arithmetic expressions ({@code +}, {@code -}, {@code *},
-	 * {@code /}) that may contain nested aggregates.
+	 * (case-insensitive), arithmetic expressions ({@code +}, {@code -}, {@code *},
+	 * {@code /}), casts and temporal functions ({@code TO_CHAR}, {@code TO_DATE},
+	 * {@code TO_TIMESTAMP}, {@code EXTRACT}, {@code DATEADD}, {@code TIMESTAMPDIFF}) that
+	 * may contain nested aggregates.
 	 * @param condition the condition tree to walk
 	 * @return a list of all aggregate {@link Field} instances found (may contain
 	 * duplicates)
@@ -164,6 +166,32 @@ final class Aggregates implements Iterable<Field<?>> {
 		else if (field instanceof QOM.Div<?> div) {
 			collectAggregatesFromField(div.$arg1(), result);
 			collectAggregatesFromField(div.$arg2(), result);
+		}
+		else if (field instanceof QOM.ToChar toChar) {
+			collectAggregatesFromField(toChar.$value(), result);
+		}
+		else if (field instanceof QOM.ToDate toDate) {
+			collectAggregatesFromField(toDate.$value(), result);
+		}
+		else if (field instanceof QOM.ToTimestamp toTimestamp) {
+			collectAggregatesFromField(toTimestamp.$value(), result);
+		}
+		else if (field instanceof QOM.Cast<?> cast) {
+			collectAggregatesFromField(cast.$field(), result);
+		}
+		else if (field instanceof QOM.Coerce<?> coerce) {
+			collectAggregatesFromField(coerce.$field(), result);
+		}
+		else if (field instanceof QOM.Extract extract) {
+			collectAggregatesFromField(extract.$field(), result);
+		}
+		else if (field instanceof QOM.DateAdd<?> dateAdd) {
+			collectAggregatesFromField(dateAdd.$date(), result);
+			collectAggregatesFromField(dateAdd.$interval(), result);
+		}
+		else if (field instanceof QOM.TimestampDiff<?> timestampDiff) {
+			collectAggregatesFromField(timestampDiff.$minuend(), result);
+			collectAggregatesFromField(timestampDiff.$subtrahend(), result);
 		}
 	}
 

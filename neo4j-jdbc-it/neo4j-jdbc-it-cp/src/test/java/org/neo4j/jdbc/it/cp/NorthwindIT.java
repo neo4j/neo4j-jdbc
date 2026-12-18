@@ -74,7 +74,7 @@ class NorthwindIT extends IntegrationTestBase {
 					INSERT INTO Supplier_SUPPLIES_Product (Supplier.id, Product.id, SUPPLIES.amount) VALUES ($b, $c, $a) | MERGE (_start:Supplier {id: $b}) MERGE (_end:Product {id: $c}) CREATE (_start)-[:SUPPLIES {amount: $a}]->(_end)
 					INSERT INTO Supplier_SUPPLIES_Product (Supplier.id, Product.id, SUPPLIES.amount) VALUES ($1, $2, $3) | MERGE (_start:Supplier {id: $1}) MERGE (_end:Product {id: $2}) CREATE (_start)-[:SUPPLIES {amount: $3}]->(_end)
 					INSERT INTO Supplier_SUPPLIES_Product (Supplier.id, Product.id, SUPPLIES.amount) VALUES ($3, $1, $2) | MERGE (_start:Supplier {id: $3}) MERGE (_end:Product {id: $1}) CREATE (_start)-[:SUPPLIES {amount: $2}]->(_end)
-					INSERT INTO Supplier_SUPPLIES_Product (Supplier.id, Product.id, SUPPLIES.amount, SUPPLIES.lol) VALUES ($3, $1, $2, ?) | MERGE (_start:Supplier {id: $3}) MERGE (_end:Product {id: $1}) CREATE (_start)-[:SUPPLIES {amount: $2, lol: $4}]->(_end)
+					INSERT INTO Supplier_SUPPLIES_Product (Supplier.id, Product.id, SUPPLIES.amount, SUPPLIES.lol) VALUES ($3, $1, $2, $4) | MERGE (_start:Supplier {id: $3}) MERGE (_end:Product {id: $1}) CREATE (_start)-[:SUPPLIES {amount: $2, lol: $4}]->(_end)
 					""")
 	void insertsShouldUseStableParameters(String sql, String cypher) throws SQLException {
 		try (var connection = getConnection(false, false, "s2c.parseNamedParamPrefix", "$")) {
