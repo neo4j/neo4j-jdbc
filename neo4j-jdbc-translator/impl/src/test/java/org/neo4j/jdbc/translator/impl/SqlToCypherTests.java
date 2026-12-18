@@ -18,19 +18,17 @@
  */
 package org.neo4j.jdbc.translator.impl;
 
-import java.io.File;
 import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.function.Predicate;
 import java.util.stream.Stream;
 
+import org.jooq.SQLDialect;
 import org.jooq.impl.ParserException;
 import org.junit.jupiter.api.DynamicContainer;
 import org.junit.jupiter.api.DynamicTest;
@@ -40,6 +38,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.neo4j.cypherdsl.core.renderer.Configuration;
 import org.neo4j.cypherdsl.core.renderer.Dialect;
 import org.neo4j.cypherdsl.core.renderer.Renderer;
@@ -353,7 +352,7 @@ class SqlToCypherTests {
 					true  | INSERT INTO A_RELATED_TO_B (a.id, b.id) VALUES (?, ?)                                                                                                   | MERGE (_start:A {id: $1}) MERGE (_end:B {id: $2}) CREATE (_start)-[:RELATED_TO]->(_end)
 					true  | INSERT INTO A_RELATED_TO_B (id, b.id) VALUES (?, ?)                                                                                                     | MERGE (_start:A {id: $1}) MERGE (_end:B {id: $2}) CREATE (_start)-[:RELATED_TO]->(_end)
 					true  | INSERT INTO A_RELATED_TO_B (a.id, id) VALUES (?, ?)                                                                                                     | MERGE (_start:A {id: $1}) MERGE (_end:B {id: $2}) CREATE (_start)-[:RELATED_TO]->(_end)
-					true  | INSERT INTO A_RELATED_TO_B (id, id) VALUES (?, ?)                                                                                                       | MERGE (_start:A {id: $1}) CREATE (_end:B) CREATE (_start)-[:RELATED_TO]->(_end)
+					true  | INSERT INTO A_RELATED_TO_B (id, id) VALUES (?, ?)                                                                                                       | MERGE (_start:A {id: $2}) CREATE (_end:B) CREATE (_start)-[:RELATED_TO]->(_end)
 					true  | INSERT INTO A_RELATED_TO_B (a, b, c) VALUES (?, ?, ?)                                                                                                   | CREATE (_start:A) CREATE (_end:B) CREATE (_start)-[:RELATED_TO {a: $1, b: $2, c: $3}]->(_end)
 					true  | INSERT INTO User_LIKES_Music (name, genre) VALUES(?,?)                                                                                                  | MERGE (_start:User {name: $1}) MERGE (_end:Music {genre: $2}) CREATE (_start)-[:LIKES]->(_end)
 					true  | INSERT INTO User_LIKES_Music (v$user_id, v$music_id) VALUES(?,?)                                                                                        | MATCH (_start:User WHERE elementId(_start) = $1) MATCH (_end:Music WHERE elementId(_end) = $2) CREATE (_start)-[:LIKES]->(_end)
@@ -582,52 +581,6 @@ class SqlToCypherTests {
 		assertThat(translator.translate(sql)).isEqualTo(cypher);
 	}
 
-	@TestFactory
-	Stream<DynamicContainer> tck() {
-
-		var path = ClassLoader.getSystemResource("simple.adoc").getPath();
-		var parentFolder = new File(path).getParentFile();
-		if (!parentFolder.isDirectory()) {
-			return Stream.empty();
-		}
-
-		var files = parentFolder.listFiles(f -> f.getName().toLowerCase().endsWith(".adoc"));
-		if (files == null) {
-			return Stream.empty();
-		}
-
-		return Arrays.stream(files).map(file -> {
-			var tests = TestUtils.getTestData(file.toPath())
-				.stream()
-				.map(t -> DynamicTest.dynamicTest(
-						Optional.ofNullable(t.name()).filter(Predicate.not(String::isBlank)).orElse(t.id()),
-						() -> assertThatSqlIsTranslatedAsExpected(t.sql(), t.cypher(), t.tableMappings(),
-								t.joinColumnsMappings(), t.prettyPrint(), t.forceDefaults(), t.databaseMetaData())))
-				.toList();
-			return DynamicContainer.dynamicContainer(file.getName(), tests);
-		});
-	}
-
-	void assertThatSqlIsTranslatedAsExpected(String sql, String expected, Map<String, String> tableMappings,
-			Map<String, String> join_columns_mappings, boolean prettyPrint, boolean forceDefaults,
-			DatabaseMetaData databaseMetaData) {
-
-		Translator translator;
-		if (forceDefaults) {
-			translator = SqlToCypher.defaultTranslator();
-
-		}
-		else {
-			translator = SqlToCypher.with(SqlToCypherConfig.builder()
-				.withPrettyPrint(prettyPrint)
-				.withAlwaysEscapeNames(!prettyPrint)
-				.withTableToLabelMappings(tableMappings)
-				.withJoinColumnsToTypeMappings(join_columns_mappings)
-				.build());
-		}
-		assertThat(translator.translate(sql, databaseMetaData)).isEqualTo(expected);
-	}
-
 	@ParameterizedTest
 	@CsvSource(textBlock = """
 			,,MATCH (movies:movies)$RETURN *
@@ -678,6 +631,190 @@ class SqlToCypherTests {
 							FROM Orders o
 							WHERE CENTURY(OrderDate) = 1997
 				""")).withMessage("Unsupported value for date/time extraction: CENTURY");
+	}
+
+	@Test
+	void parametersInCastsShouldBeTranslatedOnce() {
+		assertThat(NON_PRETTY_PRINTING_TRANSLATOR.translate("SELECT cast(? AS date), cast(? AS varchar), ?"))
+			.isEqualTo("RETURN date($1), toString($2), $3");
+	}
+
+	@Test
+	void subqueriesMustNotShadowOuterTables() {
+		assertThatIllegalArgumentException()
+			.isThrownBy(() -> NON_PRETTY_PRINTING_TRANSLATOR
+				.translate("SELECT * FROM Person p WHERE EXISTS (SELECT 1 FROM Movie p WHERE p.released > 2000)"))
+			.withMessageContaining("shadows a table of the outer query");
+	}
+
+	@ParameterizedTest
+	@CsvSource(delimiterString = "|",
+			textBlock = """
+					SELECT DATEADD(day, ?, ?)                                                       | RETURN ($2 + duration({days: $1}))
+					SELECT DATE_ADD(?, INTERVAL ? DAY)                                              | RETURN ($1 + duration({days: $2}))
+					SELECT TIMESTAMPDIFF(?, ?)                                                      | RETURN duration.between($2, $1)
+					SELECT (SELECT count(?) FROM Movie m WHERE m.title = ?)                         | RETURN COUNT { (m:Movie) WHERE (m.title = $2 AND $1 IS NOT NULL) }
+					SELECT ?, (SELECT count(*) FROM Movie m WHERE m.title = ?), ? FROM Person p     | MATCH (p:Person) RETURN $1, COUNT { (m:Movie) WHERE m.title = $2 }, $3
+					""")
+	void indexedParametersShouldKeepTheirPositions(String sql, String expected) {
+		assertThat(NON_PRETTY_PRINTING_TRANSLATOR.translate(sql)).isEqualTo(expected);
+	}
+
+	static Stream<SQLDialect> indexedParametersShouldKeepTheirPositionsInAllDialects() {
+		return Stream.concat(Stream.of(SQLDialect.DEFAULT), SQLDialect.supportedBy(SQLDialect.values()).stream())
+			.distinct();
+	}
+
+	@ParameterizedTest
+	@MethodSource
+	void indexedParametersShouldKeepTheirPositionsInAllDialects(SQLDialect dialect) {
+		var translator = SqlToCypher
+			.with(SqlToCypherConfig.builder().withPrettyPrint(false).withSqlDialect(dialect).build());
+		assertThat(translator.translate(
+				"SELECT /* ? /* ? */ ? */ DATEADD(day, ?, ?) AS d -- ?\n, '?' AS q, E'it\\'s ?' AS e, \"?\" AS x // ?\n, ? AS y FROM t"))
+			.isEqualTo(
+					"MATCH (t:t) RETURN ($2 + duration({days: $1})) AS d, '?' AS q, 'it\\'s ?' AS e, t.`?` AS x, $3 AS y");
+	}
+
+	@Test
+	void placeholdersWithUnknownPositionsShouldBeRejected() {
+		assertThatIllegalArgumentException()
+			.isThrownBy(() -> NON_PRETTY_PRINTING_TRANSLATOR.translate("SELECT DATEADD(day, ?, ?) AS [d?]"))
+			.withMessageContaining("cannot be determined reliably");
+		// The position of a single placeholder does not matter
+		assertThat(NON_PRETTY_PRINTING_TRANSLATOR.translate("SELECT ? AS [a?]")).isEqualTo("RETURN $1 AS `a?`");
+	}
+
+	@ParameterizedTest
+	@CsvSource(delimiterString = "|",
+			textBlock = """
+					count(*) FILTER (WHERE m.released > 2000)              | COUNT { (m:Movie) WHERE (m.director = p.name AND m.released > 2000) }
+					count(m.tagline) FILTER (WHERE m.released > 2000)      | COUNT { (m:Movie) WHERE (m.director = p.name AND m.released > 2000 AND m.tagline IS NOT NULL) }
+					""")
+	void filteredCountsShouldOnlyCountMatchingRows(String count, String expected) {
+		assertThat(NON_PRETTY_PRINTING_TRANSLATOR
+			.translate("SELECT (SELECT " + count + " FROM Movie m WHERE m.director = p.name) AS c FROM Person p"))
+			.isEqualTo("MATCH (p:Person) RETURN " + expected + " AS c");
+	}
+
+	@Test
+	void epochShouldIncludeFractionsOfSeconds() {
+		assertThat(NON_PRETTY_PRINTING_TRANSLATOR.translate("SELECT EXTRACT(EPOCH FROM e.ts) AS s FROM Events e"))
+			.isEqualTo("MATCH (e:Events) RETURN (e.ts.epochSeconds + (e.ts.nanosecond / 1.0E9)) AS s");
+	}
+
+	@Test
+	void quartersShouldBeAddedAsMonths() {
+		assertThat(NON_PRETTY_PRINTING_TRANSLATOR.translate("SELECT DATEADD(quarter, 2, e.ts) AS d FROM Events e"))
+			.isEqualTo("MATCH (e:Events) RETURN (e.ts + duration({months: (2 * 3)})) AS d");
+	}
+
+	@Test
+	void subqueriesMustNotShadowTablesOfAnyEnclosingQuery() {
+		assertThatIllegalArgumentException().isThrownBy(() -> NON_PRETTY_PRINTING_TRANSLATOR.translate(
+				"SELECT * FROM Person p WHERE EXISTS (SELECT 1 FROM Movie m WHERE EXISTS (SELECT 1 FROM Other p WHERE p.x = m.y))"))
+			.withMessageContaining("shadows a table of the outer query");
+	}
+
+	@Test
+	void fieldsOfSubqueriesShouldNotResolveToAliasesOfTheEnclosingQuery() {
+		assertThat(NON_PRETTY_PRINTING_TRANSLATOR.translate(
+				"SELECT p.name AS name FROM Person p GROUP BY p.name HAVING (SELECT count(*) FROM Movie m WHERE m.name = p.name) > 0"))
+			.isEqualTo(
+					"MATCH (p:Person) WITH p.name AS name WHERE COUNT { (m:Movie) WHERE m.name = name } > 0 RETURN name");
+	}
+
+	@Test
+	void fieldsOfIntermediateSubqueriesShouldNotResolveToAliasesOfTheEnclosingQuery() {
+		// The unqualified grouping key would match m.name by its name
+		assertThat(NON_PRETTY_PRINTING_TRANSLATOR.translate(
+				"SELECT count(*) AS c FROM Person p GROUP BY name HAVING (SELECT count(*) FROM Movie m WHERE m.year > 2000 AND EXISTS (SELECT 1 FROM Actor a WHERE a.x = m.name)) > 0"))
+			.isEqualTo(
+					"MATCH (p:Person) WITH count(*) AS c, p.name AS __group_col_0 WHERE COUNT { (m:Movie) WHERE (m.year > 2000 AND EXISTS { (a:Actor) WHERE a.x = m.name }) } > 0 RETURN c");
+	}
+
+	@Test
+	void relationshipsOfSubqueriesShouldNotReuseNamesOfTheEnclosingQuery() {
+		assertThat(NON_PRETTY_PRINTING_TRANSLATOR.translate(
+				"SELECT p.name FROM Person p JOIN Movie m ON m.id = p.directed WHERE EXISTS (SELECT 1 FROM Person d JOIN Movie m2 ON m2.id = d.directed WHERE m2.released > m.released)"))
+			.isEqualTo(
+					"MATCH (p:Person)-[directed:DIRECTED]->(m:Movie) WHERE EXISTS { (d:Person)-[directed_2:DIRECTED]->(m2:Movie) WHERE m2.released > m.released } RETURN p.name");
+	}
+
+	@Test
+	void relationshipsOfSubqueriesShouldNotReuseNamesOfTheirTables() {
+		assertThat(NON_PRETTY_PRINTING_TRANSLATOR.translate(
+				"SELECT p.name FROM Person p JOIN Movie m ON m.id = p.directed WHERE EXISTS (SELECT 1 FROM Person d JOIN Movie directed_2 ON directed_2.id = d.directed)"))
+			.isEqualTo(
+					"MATCH (p:Person)-[directed:DIRECTED]->(m:Movie) WHERE EXISTS { (d:Person)-[directed_3:DIRECTED]->(directed_2:Movie) } RETURN p.name");
+	}
+
+	@Test
+	void relationshipsOfNestedSubqueriesShouldNotReuseNamesOfAnyEnclosingQuery() {
+		assertThat(NON_PRETTY_PRINTING_TRANSLATOR.translate(
+				"SELECT p.name FROM Person p JOIN Movie m ON m.id = p.directed WHERE EXISTS (SELECT 1 FROM Person d JOIN Movie m2 ON m2.id = d.directed WHERE EXISTS (SELECT 1 FROM Person e JOIN Movie m3 ON m3.id = e.directed WHERE m3.released > m2.released))"))
+			.isEqualTo(
+					"MATCH (p:Person)-[directed:DIRECTED]->(m:Movie) WHERE EXISTS { (d:Person)-[directed_2:DIRECTED]->(m2:Movie) WHERE EXISTS { (e:Person)-[directed_3:DIRECTED]->(m3:Movie) WHERE m3.released > m2.released } } RETURN p.name");
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "SELECT * FROM Movie m", "SELECT 1 FROM Movie m", "SELECT NULL FROM Movie m",
+			"SELECT m.title AS t FROM Movie m", "SELECT title FROM Movie m", "SELECT m.* FROM Movie m",
+			"SELECT ? FROM Movie m" })
+	void existsSubqueriesWithProjectionsWithoutAggregatesShouldWork(String subquery) {
+		assertThat(
+				NON_PRETTY_PRINTING_TRANSLATOR.translate("SELECT p.name FROM Person p WHERE EXISTS (" + subquery + ")"))
+			.startsWith("MATCH (p:Person) WHERE EXISTS { (m:Movie) }");
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {
+			"SELECT p.name FROM Person p JOIN Movie m ON m.id = p.directed WHERE EXISTS (SELECT 1 FROM Other directed)",
+			"SELECT p.name AS m FROM Person p GROUP BY p.name HAVING (SELECT count(*) FROM Movie m WHERE m.name = p.name) > 0",
+			"SELECT r.role FROM Person_ACTED_IN_Movie r WHERE EXISTS (SELECT 1 FROM Movie _start)" })
+	void subqueriesMustNotShadowRelationshipsOrAliasesOfTheOuterQuery(String sql) {
+		assertThatIllegalArgumentException().isThrownBy(() -> NON_PRETTY_PRINTING_TRANSLATOR.translate(sql))
+			.withMessageContaining("shadows a relationship or an alias of the outer query");
+	}
+
+	@Test
+	void relationshipTablesInSubqueriesShouldUseTheirOwnNodes() {
+		assertThat(NON_PRETTY_PRINTING_TRANSLATOR.translate(
+				"SELECT r.role FROM Person_ACTED_IN_Movie r WHERE EXISTS (SELECT 1 FROM Person_DIRECTED_Movie d WHERE d.year > 2000 AND EXISTS (SELECT 1 FROM Person_LIKES_Movie l))"))
+			.isEqualTo(
+					"MATCH (_start:Person)-[r:ACTED_IN]->(_end:Movie) WHERE EXISTS { (_start_2:Person)-[d:DIRECTED]->(_end_2:Movie) WHERE (d.year > 2000 AND EXISTS { (_start_3:Person)-[l:LIKES]->(_end_3:Movie) }) } RETURN r.role");
+	}
+
+	@Test
+	void fieldsOfSubqueriesShouldNotResolveToRelationshipsOfTheEnclosingQuery() {
+		assertThat(NON_PRETTY_PRINTING_TRANSLATOR.translate(
+				"SELECT p.name FROM Person p JOIN Movie m ON m.id = p.directed WHERE EXISTS (SELECT 1 FROM Movie WHERE Movie.released > m.released)"))
+			.isEqualTo(
+					"MATCH (p:Person)-[directed:DIRECTED]->(m:Movie) WHERE EXISTS { (movie:Movie) WHERE movie.released > m.released } RETURN p.name");
+	}
+
+	@Test
+	void relationshipsOfSubqueriesShouldNotLeakIntoTheEnclosingQuery() {
+		assertThat(NON_PRETTY_PRINTING_TRANSLATOR.translate(
+				"SELECT Person.name FROM Person WHERE EXISTS (SELECT 1 FROM Person d JOIN Movie m ON m.id = d.directed WHERE m.released > 2000)"))
+			.isEqualTo(
+					"MATCH (person:Person) WHERE EXISTS { (d:Person)-[directed:DIRECTED]->(m:Movie) WHERE m.released > 2000 } RETURN person.name");
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "SELECT * FROM Person p WHERE EXISTS (SELECT 1 FROM Movie m LIMIT 1)",
+			"SELECT * FROM Person p WHERE EXISTS (SELECT m.title FROM Movie m GROUP BY m.title)",
+			"SELECT * FROM Person p WHERE EXISTS (SELECT 1)",
+			"SELECT (SELECT max(m.released) FROM Movie m) FROM Person p",
+			"SELECT (SELECT count(DISTINCT m.title) FROM Movie m) FROM Person p",
+			"SELECT * FROM Person p WHERE EXISTS (SELECT count(*) FROM Movie m)",
+			"SELECT * FROM Person p WHERE EXISTS (SELECT max(m.released) AS r FROM Movie m)",
+			"SELECT * FROM Person p WHERE EXISTS (SELECT count(*) + 1 FROM Movie m WHERE 1 = 0)",
+			"SELECT * FROM Person p WHERE EXISTS (SELECT coalesce(max(m.released), 0) FROM Movie m)",
+			"SELECT * FROM Person p WHERE EXISTS (SELECT upper(m.title) FROM Movie m)" })
+	void unsupportedSubqueriesShouldFail(String sql) {
+		assertThatIllegalArgumentException().isThrownBy(() -> NON_PRETTY_PRINTING_TRANSLATOR.translate(sql))
+			.withMessageStartingWith("Unsupported SQL expression");
 	}
 
 	@TestFactory

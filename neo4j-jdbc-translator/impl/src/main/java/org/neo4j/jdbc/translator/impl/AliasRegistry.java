@@ -19,6 +19,8 @@
 package org.neo4j.jdbc.translator.impl;
 
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -75,6 +77,13 @@ final class AliasRegistry {
 
 		// 2. Name-based matching (field.getName() against registered alias strings)
 		return this.aliasByName.get(unwrapped.getName().toUpperCase(Locale.ROOT));
+	}
+
+	/**
+	 * {@return all registered aliases}
+	 */
+	Collection<String> aliases() {
+		return Collections.unmodifiableCollection(this.aliasByName.values());
 	}
 
 	private static Field<?> unwrap(Field<?> field) {
