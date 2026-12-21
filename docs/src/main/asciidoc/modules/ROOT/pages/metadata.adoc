@@ -10,8 +10,28 @@ From the SQL 1992 standard (find an archived copy http://www.contrib.andrew.cmu.
 
 > (4.12) Catalogs are named collections of schemas in an SQL-environment. An SQL-environment contains zero or more catalogs. A catalog contains one or more schemas, but always contains a schema named INFORMATION_SCHEMA that contains the views and domains of the Information Schema.
 
-This driver only supports a single catalog, which is equal to the Neo4j database to which the driver is connected to.
-Filtering on a catalog pattern is not supported in metadata queries, all values except literal `null`, the empty or blank string or the name of the current database will lead to an exception.
+The catalog of a connection is the Neo4j database it currently targets.
+Initially, this is the database from the JDBC URL (or `neo4j` if the URL doesn't name one).
+`Connection#setCatalog(String)` switches the connection to another database without reconnecting:
+
+* The driver checks right away that the database exists and is accessible. If it is not, an exception is thrown and the connection stays on its current database.
+* The catalog can't be changed while a transaction is open:
+** With auto-commit disabled, commit or roll back first.
+** With auto-commit enabled, a statement's transaction is only committed once its result set is closed. Close all result sets (or their statements) first. `executeUpdate` commits right away; a plain `execute` does not.
+* Bookmarks are tracked per database. Cached metadata and cached SQL to Cypher translations are discarded on a switch.
+* `getMetaData().getURL()` keeps returning the URL the connection was opened with.
+
+Connection pools that restore the initial catalog when a connection is returned (HikariCP does this, for example) work with this.
+
+`DatabaseMetaData#getCatalogs()` lists all databases visible to the current user.
+The metadata methods taking a catalog argument (`getTables`, `getColumns`, `getPrimaryKeys`, `getIndexInfo` and so on) work with any of these catalogs, without changing the catalog of the connection.
+This is what tools like DBeaver rely on when they show all databases in their navigator:
+
+* Literal `null`, the empty or blank string and the name of the current database refer to the current catalog. Filtering on a catalog pattern is not supported.
+* Catalog names are case-insensitive, `TABLE_CAT` and similar columns report them as stored in Neo4j.
+* A catalog that is not listed by `getCatalogs()` leads to an exception.
+* Cypher-backed views are only reported for the current catalog.
+* Against a virtual graph, metadata is only available for the current catalog.
 
 The same standard defines schemas as follows:
 
@@ -29,13 +49,14 @@ The same standard defines schemas as follows:
 > of the schema.
 
 We report the literal name `public` as schema for any result component of a metadata result set.
+Each catalog has exactly this one schema: `DatabaseMetaData#getSchemas()` (and `getSchemas(null, …)`) returns `public` once for every catalog, ordered by catalog name.
 We support querying for objects in any schema, however only literal `null` or `public` will potentially produce a result.
 
 Labels will be reported as table objects with the `TABLE_TYPE` being literal `TABLE`.
 
 === Summary
 
-* Catalog: Always equals to the current database; filtering on anything else except an empty string will error.
+* Catalog: Equals a Neo4j database. The current one can be changed with `Connection#setCatalog(String)`, metadata is available for all databases listed by `getCatalogs()`.
 * Schema: Always `public`; filtering on `public` and literal `null` will yield result, anything else won't.
 * Table descriptors: Reported as `TABLE` in the `TABLE_TYPE` column.
 

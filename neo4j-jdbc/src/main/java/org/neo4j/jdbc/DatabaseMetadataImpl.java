@@ -34,6 +34,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Locale;
@@ -224,8 +225,6 @@ final class DatabaseMetadataImpl implements Neo4jDatabaseMetaData {
 	private static final String COL_COLUMN_USAGE = "COLUMN_USAGE";
 
 	private static final String DEFAULT_SCHEMA = "public";
-
-	private static final String DEFAULT_CATALOG = "neo4j";
 
 	private static final String TABLE_TYPE_RELATIONSHIP = "RELATIONSHIP";
 
@@ -1051,28 +1050,28 @@ final class DatabaseMetadataImpl implements Neo4jDatabaseMetaData {
 	public ResultSet getProcedures(String catalog, String schemaPattern, String procedureNamePattern)
 			throws SQLException {
 
-		assertCatalogIsNullOrEmpty(catalog);
 		assertSchemaIsPublicOrNull(schemaPattern);
+		var targetCatalog = resolveCatalog(catalog);
 
 		var request = getRequest("getProcedures", "name", procedureNamePattern, "procedureType",
-				DatabaseMetaData.procedureResultUnknown, "catalogAsParameterWorkaround", getSingleCatalog());
-		return doQueryForResultSet(request);
+				DatabaseMetaData.procedureResultUnknown, "catalogAsParameterWorkaround", targetCatalog);
+		return doQueryForResultSet(request, targetCatalog);
 	}
 
 	@Override
 	public ResultSet getProcedureColumns(String catalog, String schemaPattern, String procedureNamePattern,
 			String columnNamePattern) throws SQLException {
 
-		assertCatalogIsNullOrEmpty(catalog);
 		assertSchemaIsPublicOrNull(schemaPattern);
+		var targetCatalog = resolveCatalog(catalog);
 
-		var intermediateResults = getArgumentDescriptions("PROCEDURES", procedureNamePattern);
+		var intermediateResults = getArgumentDescriptions("PROCEDURES", procedureNamePattern, targetCatalog);
 
 		var request = getRequest("getProcedureColumns", "results", intermediateResults, "columnNamePattern",
 				columnNamePattern, "columnType", DatabaseMetaData.procedureColumnIn, "nullable",
-				DatabaseMetaData.procedureNullableUnknown, "catalogAsParameterWorkaround", getSingleCatalog(),
-				"returnType", DatabaseMetaData.procedureColumnResult);
-		return doQueryForResultSet(request);
+				DatabaseMetaData.procedureNullableUnknown, "catalogAsParameterWorkaround", targetCatalog, "returnType",
+				DatabaseMetaData.procedureColumnResult);
+		return doQueryForResultSet(request, targetCatalog);
 	}
 
 	@Override
@@ -1080,10 +1079,22 @@ final class DatabaseMetadataImpl implements Neo4jDatabaseMetaData {
 			throws SQLException {
 
 		assertSchemaIsPublicOrNull(schemaPattern);
-		assertCatalogIsNullOrEmpty(catalog);
+		return getTablesOfCatalog(resolveCatalog(catalog), schemaPattern, tableNamePattern, types);
+	}
 
+	/**
+	 * Retrieves the tables of an already resolved catalog.
+	 * @param targetCatalog the result of {@link #resolveCatalog(String)}
+	 * @param schemaPattern the schema pattern
+	 * @param tableNamePattern the table name pattern
+	 * @param types the table types
+	 * @return the tables
+	 * @throws SQLException if retrieving the tables fails
+	 */
+	private ResultSet getTablesOfCatalog(String targetCatalog, String schemaPattern, String tableNamePattern,
+			String[] types) throws SQLException {
 		try {
-			var key = new GetTablesCacheKey(catalog, schemaPattern, tableNamePattern, types);
+			var key = new GetTablesCacheKey(targetCatalog, schemaPattern, tableNamePattern, types);
 			var result = this.tablesCache.computeIfAbsent(key, this::getTables0);
 			// We cannot cache the result set, as any proper usage would close it for
 			// good, and it's much harder to dig down into the implementation and prevent
@@ -1101,9 +1112,8 @@ final class DatabaseMetadataImpl implements Neo4jDatabaseMetaData {
 			return Map.of();
 		}
 
-		// Right now a static value, as `db.info()` is not supported, and the database is
-		// neo4j anyway
-		var tableCat = DEFAULT_CATALOG;
+		// `db.info()` is not supported, so the current catalog is used
+		var tableCat = getSingleCatalog();
 		var tableSchem = DEFAULT_SCHEMA;
 		var tables = new TreeMap<VgTable, List<Column>>((o1, o2) -> {
 			var result = -1 * o1.TABLE_TYPE.compareTo(o2.TABLE_TYPE());
@@ -1244,11 +1254,12 @@ final class DatabaseMetadataImpl implements Neo4jDatabaseMetaData {
 				return GetTablesCacheValue.of(selected);
 			}
 
+			// Cypher-backed views are defined for the current catalog only
+			var viewNames = isCurrentCatalog(key.catalog()) ? this.views.keySet() : Set.<String>of();
 			var request = getRequest(isApocAvailable() ? "getTablesApoc" : "getTablesFallback", "name",
-					tableNamePattern, "sampleSize", this.relationshipSampleSize, "types", types, "views",
-					this.views.keySet());
+					tableNamePattern, "sampleSize", this.relationshipSampleSize, "types", types, "views", viewNames);
 
-			try (var resultSet = doQueryForResultSet(request)) {
+			try (var resultSet = doQueryForResultSet(request, key.catalog())) {
 				return GetTablesCacheValue.of(resultSet);
 			}
 		}
@@ -1307,8 +1318,8 @@ final class DatabaseMetadataImpl implements Neo4jDatabaseMetaData {
 	public ResultSet getColumns(String catalog, String schemaPattern, String tableNamePattern, String columnNamePattern)
 			throws SQLException {
 
-		assertCatalogIsNullOrEmpty(catalog);
 		assertSchemaIsPublicOrNull(schemaPattern);
+		var targetCatalog = resolveCatalog(catalog);
 
 		var formattedTableNamePattern = FormattedSearchPattern.of(tableNamePattern);
 		var formattedColumnNamePattern = FormattedSearchPattern.of(columnNamePattern);
@@ -1317,10 +1328,11 @@ final class DatabaseMetadataImpl implements Neo4jDatabaseMetaData {
 			records = getVirtualGraphColumns(formattedTableNamePattern, formattedColumnNamePattern);
 		}
 		else {
+			// Cypher-backed views are defined for the current catalog only
+			var viewColumns = isCurrentCatalog(targetCatalog) ? getViewColumns().toList() : List.of();
 			var request = getRequest("getColumns", "name", formattedTableNamePattern, "column_name",
-					formattedColumnNamePattern, "sampleSize", this.relationshipSampleSize, "viewColumns",
-					getViewColumns());
-			var innerColumnsResponse = doQueryForPullResponse(request);
+					formattedColumnNamePattern, "sampleSize", this.relationshipSampleSize, "viewColumns", viewColumns);
+			var innerColumnsResponse = doQueryForPullResponse(request, targetCatalog);
 
 			records = innerColumnsResponse.records()
 				.stream()
@@ -1362,7 +1374,7 @@ final class DatabaseMetadataImpl implements Neo4jDatabaseMetaData {
 			var IS_NULLABLE = "YES";
 			var innerRequest = getRequest("getColumns.nullability", "nodeLabels", labelsOrTypes, "propertyName",
 					propertyName);
-			try (var result = doQueryForResultSet(innerRequest)) {
+			try (var result = doQueryForResultSet(innerRequest, targetCatalog)) {
 				result.next();
 				if (result.getBoolean(1)) {
 					NULLABLE = DatabaseMetaData.columnNoNulls;
@@ -1383,7 +1395,7 @@ final class DatabaseMetadataImpl implements Neo4jDatabaseMetaData {
 						.value(scopeTable.asString().toLowerCase(Locale.ROOT) + "_" + propertyName.asString());
 				}
 				properties.add(propertyName);
-				var values = addColumn(nodeLabel, propertyName, propertyType, NULLABLE, IS_NULLABLE,
+				var values = addColumn(targetCatalog, nodeLabel, propertyName, propertyType, NULLABLE, IS_NULLABLE,
 						nodeLabelList.indexOf(nodeLabel) + 1, false, scopeTable);
 				rows.add(values.toArray(Value[]::new));
 				if ("CBV".equals(tableType)) {
@@ -1393,7 +1405,7 @@ final class DatabaseMetadataImpl implements Neo4jDatabaseMetaData {
 		}
 
 		if (columnPerLabel.isEmpty()) {
-			var tables = getTables(catalog, schemaPattern, tableNamePattern, null);
+			var tables = getTablesOfCatalog(targetCatalog, schemaPattern, tableNamePattern, null);
 			while (tables.next()) {
 				columnPerLabel.put(tables.getObject(COL_TABLE_NAME, Value.class), new HashSet<>());
 			}
@@ -1407,7 +1419,8 @@ final class DatabaseMetadataImpl implements Neo4jDatabaseMetaData {
 			boolean isRelationship = v.asString().contains("_");
 			var additionalIds = new ArrayList<>(List.of("v$id"));
 			if (isRelationship) {
-				var result = getTables(null, null, v.asString(), new String[] { TABLE_TYPE_RELATIONSHIP });
+				var result = getTablesOfCatalog(targetCatalog, null, v.asString(),
+						new String[] { TABLE_TYPE_RELATIONSHIP });
 				if (result.next()) {
 					var definition = result.getString(COL_REMARKS).split("\n");
 					additionalIds.add("v$" + definition[0].toLowerCase(Locale.ROOT) + "_id");
@@ -1419,7 +1432,7 @@ final class DatabaseMetadataImpl implements Neo4jDatabaseMetaData {
 					continue;
 				}
 
-				var values = addColumn(v, Values.value(additionalId), Values.value("String"),
+				var values = addColumn(targetCatalog, v, Values.value(additionalId), Values.value("String"),
 						DatabaseMetaData.columnNoNulls, "NO", 0, true, Values.NULL);
 				rows.add(0, values.toArray(Value[]::new));
 			}
@@ -1432,10 +1445,10 @@ final class DatabaseMetadataImpl implements Neo4jDatabaseMetaData {
 		return new LocalStatementImpl(this.connection, runResponse, pullResponse).getResultSet();
 	}
 
-	private ArrayList<Value> addColumn(Value nodeLabel, Value propertyName, Value propertyType, int NULLABLE,
-			String IS_NULLABLE, Integer ordinalPosition, boolean generated, Value scopeTable) throws SQLException {
+	private static ArrayList<Value> addColumn(String catalog, Value nodeLabel, Value propertyName, Value propertyType,
+			int NULLABLE, String IS_NULLABLE, Integer ordinalPosition, boolean generated, Value scopeTable) {
 		var values = new ArrayList<Value>();
-		values.add(Values.value(getSingleCatalog())); // TABLE_CAT
+		values.add(Values.value(catalog)); // TABLE_CAT
 		values.add(Values.value(DEFAULT_SCHEMA)); // TABLE_SCHEM is always public
 		values.add(nodeLabel); // TABLE_NAME
 		values.add(propertyName); // COLUMN_NAME
@@ -1554,8 +1567,8 @@ final class DatabaseMetadataImpl implements Neo4jDatabaseMetaData {
 	public ResultSet getColumnPrivileges(String catalog, String schema, String table, String columnNamePattern)
 			throws SQLException {
 
-		assertCatalogIsNullOrEmpty(catalog);
 		assertSchemaIsPublicOrNull(schema);
+		validateCatalog(catalog);
 
 		var keys = List.of(COL_TABLE_CAT, COL_TABLE_SCHEM, COL_TABLE_NAME, COL_COLUMN_NAME, COL_GRANTOR, COL_GRANTEE,
 				COL_PRIVILEGE, COL_IS_GRANTABLE);
@@ -1566,8 +1579,8 @@ final class DatabaseMetadataImpl implements Neo4jDatabaseMetaData {
 	public ResultSet getTablePrivileges(String catalog, String schemaPattern, String tableNamePattern)
 			throws SQLException {
 
-		assertCatalogIsNullOrEmpty(catalog);
 		assertSchemaIsPublicOrNull(schemaPattern);
+		validateCatalog(catalog);
 
 		var keys = List.of(COL_TABLE_CAT, COL_TABLE_SCHEM, COL_TABLE_NAME, COL_GRANTOR, COL_GRANTEE, COL_PRIVILEGE,
 				COL_IS_GRANTABLE);
@@ -1578,8 +1591,8 @@ final class DatabaseMetadataImpl implements Neo4jDatabaseMetaData {
 	public ResultSet getBestRowIdentifier(String catalog, String schema, String table, int scope, boolean nullable)
 			throws SQLException {
 
-		assertCatalogIsNullOrEmpty(catalog);
 		assertSchemaIsPublicOrNull(schema);
+		validateCatalog(catalog);
 
 		var keys = List.of(COL_SCOPE, COL_COLUMN_NAME, COL_DATA_TYPE, COL_TYPE_NAME, COL_COLUMN_SIZE, COL_BUFFER_LENGTH,
 				COL_DECIMAL_DIGITS, COL_PSEUDO_COLUMN);
@@ -1589,8 +1602,8 @@ final class DatabaseMetadataImpl implements Neo4jDatabaseMetaData {
 	@Override
 	public ResultSet getVersionColumns(String catalog, String schema, String table) throws SQLException {
 
-		assertCatalogIsNullOrEmpty(catalog);
 		assertSchemaIsPublicOrNull(schema);
+		validateCatalog(catalog);
 
 		var keys = List.of(COL_SCOPE, COL_COLUMN_NAME, COL_DATA_TYPE, COL_TYPE_NAME, COL_COLUMN_SIZE, COL_BUFFER_LENGTH,
 				COL_DECIMAL_DIGITS, COL_PSEUDO_COLUMN);
@@ -1600,8 +1613,8 @@ final class DatabaseMetadataImpl implements Neo4jDatabaseMetaData {
 	@SuppressWarnings("squid:S3776") // Yep, this is complex.
 	@Override
 	public ResultSet getPrimaryKeys(String catalog, String schema, String table) throws SQLException {
-		assertCatalogIsNullOrEmpty(catalog);
 		assertSchemaIsPublicOrNull(schema);
+		var targetCatalog = resolveCatalog(catalog);
 
 		var keys = new ArrayList<String>();
 		keys.add(COL_TABLE_CATALOG);
@@ -1617,7 +1630,8 @@ final class DatabaseMetadataImpl implements Neo4jDatabaseMetaData {
 			boolean relationshipChecked = false;
 			// Check if it is a virtual table and extract the relationship name
 			if (table.matches(".+?_.+?_.+?")) {
-				var relationships = getTables(catalog, schema, table, new String[] { TABLE_TYPE_RELATIONSHIP });
+				var relationships = getTablesOfCatalog(targetCatalog, schema, table,
+						new String[] { TABLE_TYPE_RELATIONSHIP });
 				if (relationships.next()) {
 					relationshipChecked = true;
 					finalTable = relationships.getString(COL_REMARKS).split("\n")[1].trim();
@@ -1626,7 +1640,7 @@ final class DatabaseMetadataImpl implements Neo4jDatabaseMetaData {
 			}
 
 			var request = getRequest("getPrimaryKeys", "name", finalTable);
-			var pullResponse = doQueryForPullResponse(request);
+			var pullResponse = doQueryForPullResponse(request, targetCatalog);
 			var records = pullResponse.records();
 
 			var uniqueConstraints = new ArrayList<UniqueConstraint>();
@@ -1638,19 +1652,19 @@ final class DatabaseMetadataImpl implements Neo4jDatabaseMetaData {
 
 			// Exactly one unique constraint is fine
 			if (uniqueConstraints.size() == 1) {
-				resultRows = makeUniqueKeyValues(getSingleCatalog(), DEFAULT_SCHEMA, table, uniqueConstraints);
+				resultRows = makeUniqueKeyValues(targetCatalog, DEFAULT_SCHEMA, table, uniqueConstraints);
 			}
 			// Otherwise we go with element ids if the "table" exists
 			else {
 				var exists = relationshipChecked;
 				if (!exists) {
-					var tables = getTables(catalog, schema, table, new String[] { "TABLE" });
+					var tables = getTablesOfCatalog(targetCatalog, schema, table, new String[] { "TABLE" });
 					exists = tables.next();
 					tables.close();
 				}
 
 				resultRows = exists
-						? makeUniqueKeyValues(getSingleCatalog(), DEFAULT_SCHEMA, table,
+						? makeUniqueKeyValues(targetCatalog, DEFAULT_SCHEMA, table,
 								List.of(new UniqueConstraint(table + "_elementId", List.of(table), List.of("v$id"))))
 						: List.of();
 
@@ -1687,8 +1701,8 @@ final class DatabaseMetadataImpl implements Neo4jDatabaseMetaData {
 	}
 
 	private ResultSet createEmptyKeysResult(String catalog, String schema) throws SQLException {
-		assertCatalogIsNullOrEmpty(catalog);
 		assertSchemaIsPublicOrNull(schema);
+		validateCatalog(catalog);
 
 		var keys = new ArrayList<String>();
 		return createKeysResultSet(keys);
@@ -1720,10 +1734,10 @@ final class DatabaseMetadataImpl implements Neo4jDatabaseMetaData {
 	public ResultSet getCrossReference(String parentCatalog, String parentSchema, String parentTable,
 			String foreignCatalog, String foreignSchema, String foreignTable) throws SQLException {
 
-		assertCatalogIsNullOrEmpty(parentCatalog);
 		assertSchemaIsPublicOrNull(parentSchema);
-		assertCatalogIsNullOrEmpty(foreignCatalog);
+		validateCatalog(parentCatalog);
 		assertSchemaIsPublicOrNull(foreignSchema);
+		validateCatalog(foreignCatalog);
 
 		// TODO the remarks on element ids in relationships from getColumns should be
 		// duplicated here in a meaningful way
@@ -1771,12 +1785,12 @@ final class DatabaseMetadataImpl implements Neo4jDatabaseMetaData {
 	@Override
 	public ResultSet getIndexInfo(String catalog, String schema, String table, boolean unique, boolean approximate)
 			throws SQLException {
-		assertCatalogIsNullOrEmpty(catalog);
 		assertSchemaIsPublicOrNull(schema);
+		var targetCatalog = resolveCatalog(catalog);
 
 		var intermediateResults = new ArrayList<>();
 		var request = getRequest("getIndexInfo", "name", FormattedSearchPattern.of(table), "unique", unique);
-		try (var rs = doQueryForResultSet(request)) {
+		try (var rs = doQueryForResultSet(request, targetCatalog)) {
 			while (rs.next()) {
 				intermediateResults.add(Map.of("name", rs.getString("name"), "tableName",
 						rs.getObject("labelsOrTypes", Value.class).asList().get(0), "properties",
@@ -1784,7 +1798,7 @@ final class DatabaseMetadataImpl implements Neo4jDatabaseMetaData {
 			}
 		}
 		return doQueryForResultSet(getRequest("getIndexInfo.flattening", "results", intermediateResults, "type",
-				DatabaseMetaData.tableIndexOther));
+				DatabaseMetaData.tableIndexOther), targetCatalog);
 	}
 
 	@Override
@@ -1851,8 +1865,8 @@ final class DatabaseMetadataImpl implements Neo4jDatabaseMetaData {
 	public ResultSet getUDTs(String catalog, String schemaPattern, String typeNamePattern, int[] types)
 			throws SQLException {
 
-		assertCatalogIsNullOrEmpty(catalog);
 		assertSchemaIsPublicOrNull(schemaPattern);
+		validateCatalog(catalog);
 
 		var keys = List.of(COL_TYPE_CAT, COL_TYPE_SCHEM, COL_TYPE_NAME, "CLASS_NAME", COL_DATA_TYPE, COL_REMARKS,
 				"BASE_TYPE");
@@ -1894,8 +1908,8 @@ final class DatabaseMetadataImpl implements Neo4jDatabaseMetaData {
 	@Override
 	public ResultSet getSuperTypes(String catalog, String schemaPattern, String typeNamePattern) throws SQLException {
 
-		assertCatalogIsNullOrEmpty(catalog);
 		assertSchemaIsPublicOrNull(schemaPattern);
+		validateCatalog(catalog);
 
 		var keys = List.of(COL_TYPE_CAT, COL_TYPE_SCHEM, COL_TYPE_NAME, COL_SUPERTYPE_CAT, COL_SUPERTYPE_SCHEM,
 				COL_SUPERTYPE_NAME);
@@ -1905,8 +1919,8 @@ final class DatabaseMetadataImpl implements Neo4jDatabaseMetaData {
 	@Override
 	public ResultSet getSuperTables(String catalog, String schemaPattern, String tableNamePattern) throws SQLException {
 
-		assertCatalogIsNullOrEmpty(catalog);
 		assertSchemaIsPublicOrNull(schemaPattern);
+		validateCatalog(catalog);
 
 		var keys = List.of(COL_TABLE_CAT, COL_TABLE_SCHEM, COL_TABLE_NAME, COL_SUPERTABLE_NAME);
 		return emptyResultSet(keys);
@@ -1916,8 +1930,8 @@ final class DatabaseMetadataImpl implements Neo4jDatabaseMetaData {
 	public ResultSet getAttributes(String catalog, String schemaPattern, String typeNamePattern,
 			String attributeNamePattern) throws SQLException {
 
-		assertCatalogIsNullOrEmpty(catalog);
 		assertSchemaIsPublicOrNull(schemaPattern);
+		validateCatalog(catalog);
 
 		var keys = List.of(COL_TYPE_CAT, COL_TYPE_SCHEM, COL_TYPE_NAME, COL_ATTR_NAME, COL_DATA_TYPE,
 				COL_ATTR_TYPE_NAME, COL_ATTR_SIZE, COL_DECIMAL_DIGITS, COL_NUM_PREC_RADIX, COL_NULLABLE, COL_REMARKS,
@@ -1980,23 +1994,39 @@ final class DatabaseMetadataImpl implements Neo4jDatabaseMetaData {
 
 	@Override
 	public ResultSet getSchemas() throws SQLException {
+		return getSchemas0(getCatalogsWithMetadata());
+	}
+
+	/**
+	 * Creates the result of {@link #getSchemas()}: Each catalog has exactly one schema,
+	 * {@code public}. The rows are ordered by {@code TABLE_CATALOG}, as required by the
+	 * spec.
+	 * @param catalogs the catalogs, ordered by name
+	 * @return the schemas of the given catalogs
+	 * @throws SQLException if the result set cannot be created
+	 */
+	private ResultSet getSchemas0(List<String> catalogs) throws SQLException {
 		var keys = new ArrayList<String>();
 		keys.add(COL_TABLE_SCHEM);
 		keys.add(COL_TABLE_CATALOG);
 
 		var runResponse = createRunResponseForStaticKeys(keys);
-		var pullResponse = staticPullResponseFor(keys, Collections
-			.singletonList(new Value[] { Values.value(DEFAULT_SCHEMA), Values.value(getSingleCatalog()) }));
+		var pullResponse = staticPullResponseFor(keys,
+				catalogs.stream()
+					.map(catalog -> new Value[] { Values.value(DEFAULT_SCHEMA), Values.value(catalog) })
+					.toList());
 		return new LocalStatementImpl(this.connection, runResponse, pullResponse).getResultSet();
 	}
 
 	@Override
 	public ResultSet getSchemas(String catalog, String schemaPattern) throws SQLException {
-		assertCatalogIsNullOrEmpty(catalog);
+		// A catalog of literal null means that the catalog must not be used to narrow
+		// down the search
+		var targetCatalog = (catalog != null) ? resolveCatalog(catalog) : null;
 
 		var thePattern = Objects.requireNonNullElse(schemaPattern, DEFAULT_SCHEMA).trim().replace("%", ".*");
 		if (thePattern.isEmpty() || DEFAULT_SCHEMA.matches("(?i)" + thePattern)) {
-			return getSchemas();
+			return getSchemas0((targetCatalog != null) ? List.of(targetCatalog) : getCatalogsWithMetadata());
 		}
 
 		// return an empty result set if anything other than public is asked for.
@@ -2043,29 +2073,32 @@ final class DatabaseMetadataImpl implements Neo4jDatabaseMetaData {
 	@Override
 	public ResultSet getFunctions(String catalog, String schemaPattern, String functionNamePattern)
 			throws SQLException {
-		assertCatalogIsNullOrEmpty(catalog);
 		assertSchemaIsPublicOrNull(schemaPattern);
+		var targetCatalog = resolveCatalog(catalog);
 
-		return doQueryForResultSet(getRequest("getFunctions", "name", functionNamePattern, "functionType",
-				DatabaseMetaData.functionResultUnknown, "catalogAsParameterWorkaround", getSingleCatalog()));
+		return doQueryForResultSet(
+				getRequest("getFunctions", "name", functionNamePattern, "functionType",
+						DatabaseMetaData.functionResultUnknown, "catalogAsParameterWorkaround", targetCatalog),
+				targetCatalog);
 	}
 
 	@Override
 	public ResultSet getFunctionColumns(String catalog, String schemaPattern, String functionNamePattern,
 			String columnNamePattern) throws SQLException {
 
-		assertCatalogIsNullOrEmpty(catalog);
 		assertSchemaIsPublicOrNull(schemaPattern);
+		var targetCatalog = resolveCatalog(catalog);
 
-		var intermediateResults = getArgumentDescriptions("FUNCTIONS", functionNamePattern);
+		var intermediateResults = getArgumentDescriptions("FUNCTIONS", functionNamePattern, targetCatalog);
 
 		return doQueryForResultSet(getRequest("getFunctionColumns", "results", intermediateResults, "columnNamePattern",
 				columnNamePattern, "columnType", DatabaseMetaData.functionColumnIn, "nullable",
-				DatabaseMetaData.functionNullableUnknown, "catalogAsParameterWorkaround", getSingleCatalog(),
-				"returnType", DatabaseMetaData.functionColumnResult));
+				DatabaseMetaData.functionNullableUnknown, "catalogAsParameterWorkaround", targetCatalog, "returnType",
+				DatabaseMetaData.functionColumnResult), targetCatalog);
 	}
 
-	private List<Map<String, Object>> getArgumentDescriptions(String category, String namePattern) throws SQLException {
+	private List<Map<String, Object>> getArgumentDescriptions(String category, String namePattern, String catalog)
+			throws SQLException {
 
 		// Tja.
 		// SHOW procedures and SHOW functions are massively not composable, and so they
@@ -2076,7 +2109,7 @@ final class DatabaseMetadataImpl implements Neo4jDatabaseMetaData {
 		List<Map<String, Object>> intermediateResults = new ArrayList<>();
 		var request = getRequest("getArgumentDescriptions", "name", namePattern);
 		request = new Request(request.query.formatted(category), request.args);
-		try (var rs = doQueryForResultSet(request)) {
+		try (var rs = doQueryForResultSet(request, catalog)) {
 			while (rs.next()) {
 				intermediateResults.add(Map.of("name", rs.getString("name"), "description", rs.getString("description"),
 						"argumentDescriptions", rs.getObject("argumentDescription"), "returnDescriptions",
@@ -2091,7 +2124,7 @@ final class DatabaseMetadataImpl implements Neo4jDatabaseMetaData {
 			String columnNamePattern) throws SQLException {
 
 		assertSchemaIsPublicOrNull(schemaPattern);
-		assertCatalogIsNullOrEmpty(catalog);
+		validateCatalog(catalog);
 
 		// TODO the generated v$id columns should really move her
 		var keys = List.of(COL_TABLE_CAT, COL_TABLE_SCHEM, COL_TABLE_NAME, COL_COLUMN_NAME, COL_DATA_TYPE,
@@ -2165,35 +2198,115 @@ final class DatabaseMetadataImpl implements Neo4jDatabaseMetaData {
 		}
 	}
 
-	private void assertCatalogIsNullOrEmpty(String catalog) throws SQLException {
-		if (catalog != null && !(catalog.isBlank() || catalog.trim().equalsIgnoreCase(getSingleCatalog()))) {
-			throw new Neo4jException(withReason(
-					"Catalog '%s' is not available in this Neo4j instance, please leave blank or specify the current database name"
-						.formatted(catalog)));
+	/**
+	 * Resolves the catalog passed to a metadata method to the database the metadata is
+	 * retrieved from. {@literal null}, the empty or blank string and the current database
+	 * name all resolve to the current database. Any other name must be one of the
+	 * {@link #getCatalogs() catalogs} and is resolved to its name as stored in Neo4j.
+	 * @param catalog the catalog passed to a metadata method
+	 * @return the name of the database to retrieve metadata from
+	 * @throws SQLException if the catalog is not available
+	 */
+	private String resolveCatalog(String catalog) throws SQLException {
+		var currentCatalog = getSingleCatalog();
+		if (catalog == null || catalog.isBlank() || catalog.trim().equalsIgnoreCase(currentCatalog)) {
+			return currentCatalog;
 		}
+
+		var requestedCatalog = catalog.trim();
+		if (isVirtualGraph()) {
+			// The virtual graph schema is retrieved from the DBMS and is not tied to a
+			// specific database
+			throw new Neo4jException(withReason(
+					"Catalog '%s' is not available, metadata for virtual graphs is only available for the current catalog '%s'"
+						.formatted(catalog, currentCatalog)));
+		}
+		for (var name : getCatalogNames()) {
+			if (requestedCatalog.equalsIgnoreCase(name)) {
+				return name;
+			}
+		}
+		throw new Neo4jException(withReason("Catalog '%s' is not available in this Neo4j instance".formatted(catalog)));
 	}
 
 	/**
-	 * To have a central point to get the single supported catalog.
-	 * @return the single supported catalog for this connection
+	 * {@return the names of all catalogs as reported by {@link #getCatalogs()}, ordered
+	 * by name and without duplicates}
+	 * @throws SQLException if the catalogs cannot be retrieved
+	 */
+	private List<String> getCatalogNames() throws SQLException {
+		// In a cluster, a database is listed once per server
+		var names = new LinkedHashSet<String>();
+		try (var catalogs = getCatalogs()) {
+			while (catalogs.next()) {
+				names.add(catalogs.getString(COL_TABLE_CAT));
+			}
+		}
+		return List.copyOf(names);
+	}
+
+	/**
+	 * {@return the catalogs for which metadata is available}
+	 * @throws SQLException if the catalogs cannot be retrieved
+	 */
+	private List<String> getCatalogsWithMetadata() throws SQLException {
+		// Same restriction as in resolveCatalog: Metadata for virtual graphs is only
+		// available for the current catalog
+		return isVirtualGraph() ? List.of(getSingleCatalog()) : getCatalogNames();
+	}
+
+	/**
+	 * Validates the catalog for metadata methods that don't need to query a database.
+	 * @param catalog the catalog passed to a metadata method
+	 * @throws SQLException if the catalog is not available
+	 */
+	private void validateCatalog(String catalog) throws SQLException {
+		if (catalog != null && !catalog.isBlank()) {
+			resolveCatalog(catalog);
+		}
+	}
+
+	private boolean isCurrentCatalog(String catalog) throws SQLException {
+		return getSingleCatalog().equalsIgnoreCase(catalog);
+	}
+
+	/**
+	 * To have a central point to get the current catalog.
+	 * @return the current catalog (database) of this connection
 	 */
 	private String getSingleCatalog() throws SQLException {
 		return this.connection.unwrap(Neo4jConnection.class).getDatabaseName();
 	}
 
 	private PullResponse doQueryForPullResponse(Request request) throws SQLException {
-		var response = doQuery(request);
+		return doQueryForPullResponse(request, null);
+	}
+
+	private PullResponse doQueryForPullResponse(Request request, String catalog) throws SQLException {
+		var response = doQuery(request, catalog);
 		return response.pullResponse;
 	}
 
 	private ResultSet doQueryForResultSet(Request request) throws SQLException {
-		var response = doQuery(request);
+		return doQueryForResultSet(request, null);
+	}
+
+	private ResultSet doQueryForResultSet(Request request, String catalog) throws SQLException {
+		var response = doQuery(request, catalog);
 
 		return new LocalStatementImpl(this.connection, response.runFuture.join(), response.pullResponse).getResultSet();
 	}
 
-	private QueryAndRunResponse doQuery(Request request) throws SQLException {
-		var transaction = this.connection.unwrap(ConnectionImpl.class).newMetadataTransaction(Map.of());
+	/**
+	 * Runs a metadata query.
+	 * @param request the query to run
+	 * @param catalog the catalog (database) to run the query against, {@literal null} for
+	 * the current one
+	 * @return the responses
+	 * @throws SQLException if the query fails
+	 */
+	private QueryAndRunResponse doQuery(Request request, String catalog) throws SQLException {
+		var transaction = this.connection.unwrap(ConnectionImpl.class).newMetadataTransaction(Map.of(), catalog);
 		var responses = transaction.runAndPull(request.query, request.args, -1, 0);
 		transaction.commit();
 		return new QueryAndRunResponse(responses.pullResponse(),

@@ -51,7 +51,9 @@ final class Tracing implements ConnectionListener, StatementListener, ResultSetL
 
 	private final Map<String, Neo4jSpan> resultSetIterationSpans = new ConcurrentHashMap<>();
 
-	private final Map<String, String> defaultTags;
+	private final Map<String, String> serverTags;
+
+	private final Neo4jConnection connection;
 
 	private final SpanLifecycleListener spanLifecycleListener;
 
@@ -64,8 +66,11 @@ final class Tracing implements ConnectionListener, StatementListener, ResultSetL
 		if (uri.getHost() == null) {
 			uri = URI.create(uri.getSchemeSpecificPart());
 		}
-		this.defaultTags = Map.of("server.address", uri.getHost(), "server.port", Integer.toString(uri.getPort()),
-				"db.system.name", "neo4j", "db.namespace", connection.getDatabaseName());
+		this.serverTags = Map.of("server.address", uri.getHost(), "server.port", Integer.toString(uri.getPort()),
+				"db.system.name", "neo4j");
+		// The database can be changed through the catalog, so the namespace is
+		// determined per span
+		this.connection = connection;
 		this.spanLifecycleListener = Objects.requireNonNullElse(spanLifecycleListener, SpanLifecycleListener.NOOP);
 	}
 
@@ -92,7 +97,7 @@ final class Tracing implements ConnectionListener, StatementListener, ResultSetL
 		};
 
 		var type = event.statementType().getSimpleName();
-		var tags = new HashMap<>(this.defaultTags);
+		var tags = defaultTags();
 		tags.putAll(Map.of("db.operation.name", String.format("%s#%s".formatted(type, method)), "db.query.text",
 				event.statement()));
 		var span = this.tracer.start("neo4j.jdbc %s".formatted(method), tags);
@@ -111,7 +116,7 @@ final class Tracing implements ConnectionListener, StatementListener, ResultSetL
 
 	@Override
 	public void onIterationStarted(IterationStartedEvent event) {
-		var tags = new HashMap<>(this.defaultTags);
+		var tags = defaultTags();
 		tags.put("db.operation.name", "ResultSet#next");
 		var span = this.tracer.start("neo4j.jdbc iterate result", tags);
 		this.resultSetIterationSpans.put(event.id(), span);
@@ -150,7 +155,9 @@ final class Tracing implements ConnectionListener, StatementListener, ResultSetL
 	}
 
 	Map<String, String> defaultTags() {
-		return this.defaultTags;
+		var tags = new HashMap<>(this.serverTags);
+		tags.put("db.namespace", this.connection.getDatabaseName());
+		return tags;
 	}
 
 	interface SpanLifecycleListener {

@@ -57,7 +57,7 @@ class TracingTests {
 	void shouldSetServerDefaultTags(String url) {
 		var databaseUrl = URI.create(url);
 		var connection = new ConnectionImpl(databaseUrl, Authentication::none, auth -> mock(BoltConnection.class),
-				List::of, false, false, false, false, new NoopBookmarkManagerImpl(), Map.of(), 0, "neo4j", null,
+				List::of, false, false, false, false, db -> new NoopBookmarkManagerImpl(), Map.of(), 0, "neo4j", null,
 				List.of());
 
 		var tracing = new Tracing(this.tracer, connection, null);
@@ -65,6 +65,18 @@ class TracingTests {
 		var defaultTags = tracing.defaultTags();
 		assertThat(defaultTags.get("server.address")).isEqualTo("localhost");
 		assertThat(defaultTags.get("server.port")).isEqualTo("8888");
+	}
+
+	@Test
+	void namespaceShouldFollowTheCurrentDatabase() {
+		var connection = mock(ConnectionImpl.class);
+		given(connection.getDatabaseURL()).willReturn(URI.create("jdbc:neo4j://localhost:8888"));
+		given(connection.getDatabaseName()).willReturn("neo4j", "anotherDatabase");
+
+		var tracing = new Tracing(this.tracer, connection, null);
+
+		assertThat(tracing.defaultTags()).containsEntry("db.namespace", "neo4j");
+		assertThat(tracing.defaultTags()).containsEntry("db.namespace", "anotherDatabase");
 	}
 
 	@Test
@@ -131,7 +143,7 @@ class TracingTests {
 
 	private static ConnectionImpl newConnection(URI databaseUrl) {
 		return new ConnectionImpl(databaseUrl, Authentication::none, auth -> mock(BoltConnection.class), List::of,
-				false, false, false, false, new NoopBookmarkManagerImpl(), Map.of(), 0, "neo4j", null, List.of());
+				false, false, false, false, db -> new NoopBookmarkManagerImpl(), Map.of(), 0, "neo4j", null, List.of());
 	}
 
 	private static Neo4jTracer newTracer() {

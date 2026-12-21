@@ -56,6 +56,12 @@ import static org.mockito.BDDMockito.mock;
 class Neo4jDriverTests {
 
 	@Test
+	void bookmarkKeysShouldTreatDatabaseNamesCaseInsensitive() {
+		assertThat(new Neo4jDriver.BookmarkKey("localhost", 7687, "Movies", true))
+			.isEqualTo(new Neo4jDriver.BookmarkKey("localhost", 7687, "movies", true));
+	}
+
+	@Test
 	void driverMustNotMarkItselfAsJDBCCompliant() {
 		assertThat(new Neo4jDriver().jdbcCompliant()).isFalse();
 	}

@@ -29,8 +29,11 @@ import java.sql.Types;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
@@ -62,6 +65,16 @@ import static org.assertj.core.api.Assertions.fail;
 @ParameterizedClass
 @MethodSource("allProtocols")
 abstract class AbstractDatabaseMetadata extends IntegrationTestBase {
+
+	private static final String OTHER_CATALOG = "metadatacatalog";
+
+	private static final Map<String, Set<String>> TABLES_IN_NEO4J = Map.of("Person", Set.of("v$id", "name"), "Movie",
+			Set.of("v$id", "title"), "Person_ACTED_IN_Movie",
+			Set.of("v$id", "v$person_id", "v$movie_id", "role", "name", "title"));
+
+	private static final Map<String, Set<String>> TABLES_IN_OTHER_CATALOG = Map.of("Book",
+			Set.of("v$id", "isbn", "title"), "Author", Set.of("v$id", "name"), "Book_WRITTEN_BY_Author",
+			Set.of("v$id", "v$book_id", "v$author_id", "year", "title", "isbn", "name"));
 
 	@Parameter
 	String protocol = "neo4j";
@@ -358,6 +371,14 @@ abstract class AbstractDatabaseMetadata extends IntegrationTestBase {
 			assertThat(rsMetadata.getColumnName(1)).isEqualTo("TABLE_SCHEM");
 			assertThat(rsMetadata.getColumnName(2)).isEqualTo("TABLE_CATALOG");
 
+			// The spec requires the rows to be ordered by TABLE_CATALOG and TABLE_SCHEM
+			var rows = new ArrayList<List<String>>();
+			while (expectedKeysRs.next()) {
+				rows.add(List.of(expectedKeysRs.getString("TABLE_CATALOG"), expectedKeysRs.getString("TABLE_SCHEM")));
+			}
+			assertThat(rows).isNotEmpty()
+				.isSortedAccordingTo(
+						Comparator.<List<String>, String>comparing(row -> row.get(0)).thenComparing(row -> row.get(1)));
 		}
 	}
 
@@ -493,23 +514,39 @@ abstract class AbstractDatabaseMetadata extends IntegrationTestBase {
 
 	@Test
 	void getAllSchemasShouldReturnPublic() throws SQLException {
-		var schemasRs = this.connection.getMetaData().getSchemas();
+		try (var schemasRs = this.connection.getMetaData().getSchemas()) {
+			assertThat(schemas(schemasRs)).containsExactlyElementsOf(expectedSchemas());
+		}
+	}
 
-		assertThat(schemasRs.next()).isTrue();
-		assertThat(schemasRs.getString("TABLE_SCHEM")).isEqualTo("public");
-		assertThat(schemasRs.getString("TABLE_CATALOG")).isEqualTo("neo4j");
-		assertThat(schemasRs.next()).isFalse();
+	/**
+	 * {@return each catalog has exactly one schema, {@code public}, ordered by catalog}
+	 */
+	private List<String> expectedSchemas() {
+		// Against virtual graphs, metadata is only available for the current catalog
+		var catalogs = runningAgainstVirtualGraphs() ? List.of("neo4j") : List.of("neo4j", "rodb", "system");
+		return catalogs.stream().map(catalog -> catalog + ".public").toList();
+	}
+
+	private static List<String> schemas(ResultSet schemasRs) throws SQLException {
+		var schemas = new ArrayList<String>();
+		while (schemasRs.next()) {
+			schemas.add(schemasRs.getString("TABLE_CATALOG") + "." + schemasRs.getString("TABLE_SCHEM"));
+		}
+		return schemas;
 	}
 
 	@ParameterizedTest
 	@ValueSource(strings = { "", "%", " %", "% ", "public", "Public ", "%pub%" })
 	void getAllSchemasAskingForPublicShouldReturnPublic(String schemaPattern) throws SQLException {
-		var schemasRs = this.connection.getMetaData().getSchemas(null, schemaPattern);
-
-		assertThat(schemasRs.next()).isTrue();
-		assertThat(schemasRs.getString("TABLE_SCHEM")).isEqualTo("public");
-		assertThat(schemasRs.getString("TABLE_CATALOG")).isEqualTo("neo4j");
-		assertThat(schemasRs.next()).isFalse();
+		// A catalog of literal null must not narrow down the search
+		try (var schemasRs = this.connection.getMetaData().getSchemas(null, schemaPattern)) {
+			assertThat(schemas(schemasRs)).containsExactlyElementsOf(expectedSchemas());
+		}
+		// The empty string refers to the current catalog, as everywhere else
+		try (var schemasRs = this.connection.getMetaData().getSchemas("", schemaPattern)) {
+			assertThat(schemas(schemasRs)).containsExactly("neo4j.public");
+		}
 	}
 
 	@Test
@@ -1277,6 +1314,140 @@ abstract class AbstractDatabaseMetadata extends IntegrationTestBase {
 	}
 
 	@Test
+	@DisabledIf("runningAgainstVirtualGraphs")
+	void tablesAndColumnsShouldFollowCatalogChanges() throws SQLException {
+		withOtherCatalog(connection -> {
+			for (var catalogArgument : new String[] { null, "neo4j" }) {
+				assertTablesAndColumns(connection, catalogArgument, "neo4j", TABLES_IN_NEO4J);
+			}
+
+			connection.setCatalog(OTHER_CATALOG);
+			for (var catalogArgument : new String[] { null, OTHER_CATALOG }) {
+				assertTablesAndColumns(connection, catalogArgument, OTHER_CATALOG, TABLES_IN_OTHER_CATALOG);
+			}
+
+			// Switching back must not serve cached results from the other catalog
+			connection.setCatalog("neo4j");
+			assertTablesAndColumns(connection, null, "neo4j", TABLES_IN_NEO4J);
+		});
+	}
+
+	@Test
+	@DisabledIf("runningAgainstVirtualGraphs")
+	void metadataShouldBeAvailableForAllCatalogs() throws SQLException {
+		withOtherCatalog(ignored -> {
+			try (var stmt = this.connection.createStatement()) {
+				stmt.executeUpdate(
+						"CREATE CONSTRAINT person_name IF NOT EXISTS FOR (p:Person) REQUIRE p.name IS UNIQUE");
+			}
+			// Tools like DBeaver list the catalogs and then ask for the metadata of each
+			// of them, without changing the catalog of the connection
+			var metaData = this.connection.getMetaData();
+			var catalogs = new ArrayList<String>();
+			try (var rs = metaData.getCatalogs()) {
+				while (rs.next()) {
+					catalogs.add(rs.getString("TABLE_CAT"));
+				}
+			}
+			assertThat(catalogs).contains("neo4j", OTHER_CATALOG);
+
+			// Cypher-backed views are only available in the current catalog
+			var expectedInNeo4j = new HashMap<>(TABLES_IN_NEO4J);
+			expectedInNeo4j.put("cbv1", Set.of("a", "c1"));
+			expectedInNeo4j.put("cbv2", Set.of("b", "c2"));
+			assertTablesAndColumns(this.connection, "neo4j", "neo4j", expectedInNeo4j);
+			assertTablesAndColumns(this.connection, OTHER_CATALOG, OTHER_CATALOG, TABLES_IN_OTHER_CATALOG);
+			// Catalog names are case-insensitive, but reported as stored in Neo4j
+			assertTablesAndColumns(this.connection, OTHER_CATALOG.toUpperCase(Locale.ROOT), OTHER_CATALOG,
+					TABLES_IN_OTHER_CATALOG);
+
+			try (var rs = metaData.getSchemas(OTHER_CATALOG, null)) {
+				assertThat(rs.next()).isTrue();
+				assertThat(rs.getString("TABLE_SCHEM")).isEqualTo("public");
+				assertThat(rs.getString("TABLE_CATALOG")).isEqualTo(OTHER_CATALOG);
+				assertThat(rs.next()).isFalse();
+			}
+
+			// The constraint only exists in neo4j, the other catalog falls back to
+			// element ids
+			try (var rs = metaData.getPrimaryKeys("neo4j", null, "Person")) {
+				assertThat(rs.next()).isTrue();
+				assertThat(rs.getString("TABLE_CATALOG")).isEqualTo("neo4j");
+				assertThat(rs.getString("COLUMN_NAME")).isEqualTo("name");
+			}
+			try (var rs = metaData.getPrimaryKeys(OTHER_CATALOG, null, "Book")) {
+				assertThat(rs.next()).isTrue();
+				assertThat(rs.getString("TABLE_CATALOG")).isEqualTo(OTHER_CATALOG);
+				assertThat(rs.getString("COLUMN_NAME")).isEqualTo("v$id");
+			}
+			try (var rs = metaData.getIndexInfo(OTHER_CATALOG, null, "Person", true, false)) {
+				assertThat(rs.next()).isFalse();
+			}
+
+			assertThatExceptionOfType(SQLException.class)
+				.isThrownBy(() -> metaData.getTables("doesnotexist", null, null, null))
+				.withMessageContaining("Catalog 'doesnotexist' is not available");
+			assertThat(this.connection.getCatalog()).isEqualTo("neo4j");
+		});
+	}
+
+	/**
+	 * Creates {@link #OTHER_CATALOG} next to {@code neo4j}, each with a different graph,
+	 * runs the given test and drops the catalog again, as other tests assert on the exact
+	 * list of catalogs.
+	 * @param test the test to run with a connection that is free to change its catalog
+	 */
+	private void withOtherCatalog(SqlConsumer<Connection> test) throws SQLException {
+		try (var connection = getConnection(); var stmt = connection.createStatement()) {
+			stmt.executeUpdate("CREATE DATABASE %s IF NOT EXISTS WAIT".formatted(OTHER_CATALOG));
+			try {
+				// executeUpdate commits right away when auto-commit is on. A plain
+				// execute
+				// keeps the transaction open until its result set is closed, and the
+				// catalog can't be changed before that
+				stmt.executeUpdate("CREATE (:Person {name: 'A'})-[:ACTED_IN {role: 'B'}]->(:Movie {title: 'C'})");
+				connection.setCatalog(OTHER_CATALOG);
+				stmt.executeUpdate("MATCH (n) DETACH DELETE n");
+				stmt.executeUpdate(
+						"CREATE (:Book {isbn: '978-3-16-148410-0', title: 'D'})-[:WRITTEN_BY {year: 2026}]->(:Author {name: 'E'})");
+				connection.setCatalog("neo4j");
+
+				test.accept(connection);
+			}
+			finally {
+				connection.setCatalog("neo4j");
+				stmt.executeUpdate("DROP DATABASE %s IF EXISTS WAIT".formatted(OTHER_CATALOG));
+			}
+		}
+	}
+
+	private static void assertTablesAndColumns(Connection connection, String catalogArgument, String expectedCatalog,
+			Map<String, Set<String>> expectedTablesAndColumns) throws SQLException {
+		var metaData = connection.getMetaData();
+		var tables = new ArrayList<String>();
+		try (var rs = metaData.getTables(catalogArgument, null, null, null)) {
+			while (rs.next()) {
+				assertThat(rs.getString("TABLE_CAT")).isEqualTo(expectedCatalog);
+				tables.add(rs.getString("TABLE_NAME"));
+			}
+		}
+		assertThat(tables).as("Tables in %s", expectedCatalog)
+			.containsExactlyInAnyOrderElementsOf(expectedTablesAndColumns.keySet());
+
+		for (var entry : expectedTablesAndColumns.entrySet()) {
+			var columns = new ArrayList<String>();
+			try (var rs = metaData.getColumns(catalogArgument, null, entry.getKey(), null)) {
+				while (rs.next()) {
+					assertThat(rs.getString("TABLE_CAT")).isEqualTo(expectedCatalog);
+					columns.add(rs.getString("COLUMN_NAME"));
+				}
+			}
+			assertThat(columns).as("Columns of %s in %s", entry.getKey(), expectedCatalog)
+				.containsExactlyInAnyOrderElementsOf(entry.getValue());
+		}
+	}
+
+	@Test
 	void getRelationshipTableShouldWork() throws SQLException {
 		if (!runningAgainstVirtualGraphs()) {
 			try (Statement statement = this.connection.createStatement()) {
@@ -1849,6 +2020,13 @@ abstract class AbstractDatabaseMetadata extends IntegrationTestBase {
 					resultset.getString("INDEX_NAME"), resultset.getInt("TYPE"), resultset.getInt("ORDINAL_POSITION"),
 					resultset.getString("COLUMN_NAME"), resultset.getString("ASC_OR_DESC"));
 		}
+	}
+
+	@FunctionalInterface
+	private interface SqlConsumer<T> {
+
+		void accept(T t) throws SQLException;
+
 	}
 
 }
