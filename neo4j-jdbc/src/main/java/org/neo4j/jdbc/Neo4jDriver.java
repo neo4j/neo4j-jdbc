@@ -644,7 +644,9 @@ public final class Neo4jDriver implements Neo4jDriverExtensions {
 				.join();
 		}
 		catch (CompletionException ex) {
-			throw new UncheckedSQLException(Neo4jException.fromCause(ex));
+			var args = Neo4jException.withCause(ex);
+			throw new UncheckedSQLException(
+					args.isTransient() ? new Neo4jTransientException(args) : new Neo4jException(args));
 		}
 	}
 

@@ -19,6 +19,7 @@
 package org.neo4j.jdbc;
 
 import java.io.IOException;
+import java.sql.SQLException;
 import java.sql.SQLTransientException;
 import java.util.Map;
 import java.util.concurrent.CompletionException;
@@ -41,6 +42,7 @@ import org.neo4j.jdbc.internal.bolt.BoltAdapters;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import static org.neo4j.jdbc.Neo4jException.withCause;
 import static org.neo4j.jdbc.Neo4jException.withMessageAndCause;
 
 class Neo4jExceptionTests {
@@ -58,6 +60,15 @@ class Neo4jExceptionTests {
 		assertThatExceptionOfType(UnsupportedOperationException.class).isThrownBy(() -> dr.put("c", "d"));
 	}
 
+	/**
+	 * Creates the exception in the same way as the call sites in the driver do.
+	 * @param args the arguments for the exception
+	 * @return a new exception
+	 */
+	static SQLException newException(Neo4jException.Args args) {
+		return args.isTransient() ? new Neo4jTransientException(args) : new Neo4jException(args);
+	}
+
 	static BoltFailureException failure(String code) {
 		return new BoltFailureException(code, "Something went wrong", "50N42", "general processing exception",
 				Map.of("a", BoltAdapters.getValueFactory().value("b")), null);
@@ -70,7 +81,7 @@ class Neo4jExceptionTests {
 	void retryableServerFailuresShouldBeTransient(String code) {
 
 		var cause = failure(code);
-		var ex = Neo4jException.fromCause("n/a", cause);
+		var ex = newException(withMessageAndCause("n/a", cause));
 		assertThat((Throwable) ex).isExactlyInstanceOf(Neo4jTransientException.class)
 			.isInstanceOf(SQLTransientException.class);
 		assertThat(ex.getSQLState()).isEqualTo("50N42");
@@ -88,7 +99,7 @@ class Neo4jExceptionTests {
 			"Neo.ClientError.Cluster.NotALeader", "Neo.DatabaseError.General.UnknownError" })
 	void otherServerFailuresShouldNotBeTransient(String code) {
 
-		var ex = Neo4jException.fromCause("n/a", failure(code));
+		var ex = newException(withMessageAndCause("n/a", failure(code)));
 		assertThat((Throwable) ex).isExactlyInstanceOf(Neo4jException.class)
 			.isNotInstanceOf(SQLTransientException.class);
 		assertThat(ex.getSQLState()).isEqualTo("50N42");
@@ -108,7 +119,7 @@ class Neo4jExceptionTests {
 	@MethodSource
 	void retryableClientSideFailures(Throwable cause) {
 
-		var ex = Neo4jException.fromCause(cause);
+		var ex = newException(withCause(cause));
 		assertThat((Throwable) ex).isExactlyInstanceOf(Neo4jTransientException.class)
 			.isInstanceOf(SQLTransientException.class);
 		assertThat(ex.getCause()).isNotInstanceOfAny(CompletionException.class, ExecutionException.class);
@@ -125,7 +136,7 @@ class Neo4jExceptionTests {
 	@MethodSource
 	void nonRetryableClientSideFailures(Throwable cause) {
 
-		var ex = Neo4jException.fromCause(cause);
+		var ex = newException(withCause(cause));
 		assertThat((Throwable) ex).isExactlyInstanceOf(Neo4jException.class)
 			.isNotInstanceOf(SQLTransientException.class);
 	}
@@ -133,7 +144,7 @@ class Neo4jExceptionTests {
 	@Test
 	void transientDiagnosticRecordShouldBeImmutable() {
 
-		var ex = Neo4jException.fromCause(failure("Neo.TransientError.Transaction.DeadlockDetected"));
+		var ex = newException(withCause(failure("Neo.TransientError.Transaction.DeadlockDetected")));
 		assertThat((Throwable) ex).isInstanceOfSatisfying(GqlStatusObject.class, gqlStatusObject -> {
 			var dr = gqlStatusObject.diagnosticRecord();
 			assertThatExceptionOfType(UnsupportedOperationException.class).isThrownBy(() -> dr.put("c", "d"));

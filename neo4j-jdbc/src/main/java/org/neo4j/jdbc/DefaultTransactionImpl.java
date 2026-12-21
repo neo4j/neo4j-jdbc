@@ -276,7 +276,9 @@ final class DefaultTransactionImpl implements Neo4jTransaction {
 				cause = ex;
 			}
 
-			var sqlException = Neo4jException.fromCause("An error occurred while handling request", cause);
+			var args = Neo4jException.withMessageAndCause("An error occurred while handling request", cause);
+			SQLException sqlException = args.isTransient() ? new Neo4jTransientException(args)
+					: new Neo4jException(args);
 
 			if (cause instanceof BoltFailureException) {
 				fail(new Neo4jException(GQLError.$25N02.withMessage("The transaction is no longer valid")));

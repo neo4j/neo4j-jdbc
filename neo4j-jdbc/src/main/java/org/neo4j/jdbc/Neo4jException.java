@@ -54,35 +54,6 @@ final class Neo4jException extends SQLException implements GqlStatusObject {
 	private static final Set<String> NON_RETRYABLE_TRANSIENT_ERRORS = Set
 		.of("Neo.TransientError.Transaction.Terminated", "Neo.TransientError.Transaction.LockClientStopped");
 
-	/**
-	 * Creates a new exception from the given cause, in the same way as
-	 * {@link #withCause(Throwable)} does. If the Neo4j Java Driver would retry the
-	 * underlying failure (in other words, it would raise a {@code RetryableException}),
-	 * the result is a {@link Neo4jTransientException}, otherwise a
-	 * {@link Neo4jException}.
-	 * @param cause the cause to check for "real" GQL errors and retryable failures
-	 * @return the exception to be thrown
-	 */
-	static SQLException fromCause(Throwable cause) {
-		return fromCause(null, cause);
-	}
-
-	/**
-	 * Creates a new exception from the given cause, in the same way as
-	 * {@link #withMessageAndCause(String, Throwable)} does. If the Neo4j Java Driver
-	 * would retry the underlying failure (in other words, it would raise a
-	 * {@code RetryableException}), the result is a {@link Neo4jTransientException},
-	 * otherwise a {@link Neo4jException}.
-	 * @param message can be null, only used when there's no underlying bolt issue
-	 * @param cause the cause to check for "real" GQL errors and retryable failures
-	 * @return the exception to be thrown
-	 */
-	static SQLException fromCause(String message, Throwable cause) {
-		var actualCause = unwrap(cause);
-		var args = withMessageAndCause(message, actualCause);
-		return isTransient(actualCause) ? new Neo4jTransientException(args) : new Neo4jException(args);
-	}
-
 	private static Throwable unwrap(Throwable cause) {
 		var result = cause;
 		while ((result instanceof CompletionException || result instanceof ExecutionException)
@@ -131,6 +102,7 @@ final class Neo4jException extends SQLException implements GqlStatusObject {
 	 * @return the exception to be thrown
 	 */
 	static Args withMessageAndCause(String message, Throwable cause) {
+		cause = unwrap(cause);
 		if (cause instanceof BoltGqlErrorException gqlErrorException && gqlErrorException.gqlStatus() != null) {
 			var sqlState = gqlErrorException.gqlStatus();
 			String reason;
@@ -144,10 +116,11 @@ final class Neo4jException extends SQLException implements GqlStatusObject {
 			}
 
 			return new Args(reason, sqlState, cause, GqlStatusObjectImpl.adaptDiagnosticRecord(gqlErrorException),
-					gqlErrorException.gqlCause().map(GqlStatusObjectImpl::of).orElse(null));
+					gqlErrorException.gqlCause().map(GqlStatusObjectImpl::of).orElse(null), isTransient(cause));
 		}
 
-		return GQLError.$50N42.causedBy(cause).withMessage((message != null) ? message : cause.getMessage());
+		var args = GQLError.$50N42.causedBy(cause).withMessage((message != null) ? message : cause.getMessage());
+		return isTransient(cause) ? args.asTransient() : args;
 	}
 
 	static Args withInternal(Exception ex) {
@@ -198,11 +171,29 @@ final class Neo4jException extends SQLException implements GqlStatusObject {
 		return Optional.ofNullable(this.gqlCause);
 	}
 
+	/**
+	 * Arguments for creating {@link Neo4jException} and {@link Neo4jTransientException}.
+	 * Callers create the exception themselves, so that no factory method adds a stack
+	 * frame to it.
+	 *
+	 * @param reason the reason for the exception
+	 * @param sqlState the SQL state, usually a GQL status code
+	 * @param cause the cause, can be {@literal null}
+	 * @param diagnosticRecord the GQL diagnostic record
+	 * @param gqlCause the GQL cause, can be {@literal null}
+	 * @param isTransient {@literal true} if the Neo4j Java Driver would retry the failure
+	 * (in other words, it would raise a {@code RetryableException}), in which case a
+	 * {@link Neo4jTransientException} should be thrown
+	 */
 	record Args(String reason, String sqlState, Throwable cause, Map<String, String> diagnosticRecord,
-			GqlStatusObject gqlCause) {
+			GqlStatusObject gqlCause, boolean isTransient) {
 
 		Args(String reason, String sqlState, Throwable cause) {
-			this(reason, sqlState, cause, Map.of(), null);
+			this(reason, sqlState, cause, Map.of(), null, false);
+		}
+
+		Args asTransient() {
+			return new Args(this.reason, this.sqlState, this.cause, this.diagnosticRecord, this.gqlCause, true);
 		}
 
 		/**

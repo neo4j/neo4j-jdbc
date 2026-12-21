@@ -84,6 +84,7 @@ import org.neo4j.jdbc.translator.spi.Cache;
 import org.neo4j.jdbc.translator.spi.Translator;
 import org.neo4j.jdbc.values.Type;
 
+import static org.neo4j.jdbc.Neo4jException.withCause;
 import static org.neo4j.jdbc.Neo4jException.withInternal;
 import static org.neo4j.jdbc.Neo4jException.withReason;
 
@@ -676,7 +677,9 @@ final class ConnectionImpl implements Neo4jConnection {
 			if (!(cause instanceof BoltFailureException)) {
 				this.fatalException = new Neo4jException(
 						GQLError.$08000.withMessage("The connection is no longer valid"));
-				handleFatalException(this.fatalException, Neo4jException.fromCause(cause));
+				var args = withCause(cause);
+				handleFatalException(this.fatalException,
+						args.isTransient() ? new Neo4jTransientException(args) : new Neo4jException(args));
 			}
 			return false;
 		}
