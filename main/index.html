@@ -528,7 +528,7 @@ table.CodeRay td.code{padding:0 0 0 .75em}
 <div id="header">
 <h1>Neo4j JDBC Driver</h1>
 <div class="details">
-<span id="revdate">2026-12-21T16:02:40Z</span>
+<span id="revdate">2026-12-21T16:04:57Z</span>
 </div>
 <div id="toc" class="toc2">
 <div id="toctitle">Table of Contents</div>
@@ -545,6 +545,7 @@ table.CodeRay td.code{padding:0 0 0 .75em}
 <li><a href="#_usage">2. Usage</a>
 <ul class="sectlevel2">
 <li><a href="#connect-dotenv">2.1. Getting a connection via environment variables</a></li>
+<li><a href="#error-handling">2.2. Error handling and retries</a></li>
 </ul>
 </li>
 <li><a href="#_distribution">3. Distribution</a>
@@ -1103,6 +1104,98 @@ When creating a new AuraDB instance, you download a <code>.env</code> file that 
 </div>
 </div>
 </div>
+<div class="sect2">
+<h3 id="error-handling">2.2. Error handling and retries</h3>
+<div class="paragraph">
+<p>All errors are reported as <code>java.sql.SQLException</code>.
+Errors that originate from the server carry the GQL status code of the server as SQL state.</p>
+</div>
+<div class="paragraph">
+<p>Some failures are transient: if the failed operation is retried, it might succeed.
+The Neo4j JDBC Driver reports these failures as <code>java.sql.SQLTransientException</code>, a subclass of <code>SQLException</code>.
+These are the same scenarios in which the Neo4j Java Driver raises a <code>RetryableException</code> and retries transaction functions:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>The server reports an error in the <code>Neo.TransientError</code> classification, such as a deadlock, a lock acquisition timeout, or an unavailable database.
+<code>Neo.TransientError.Transaction.Terminated</code> and <code>Neo.TransientError.Transaction.LockClientStopped</code> are not retryable.</p>
+</li>
+<li>
+<p>The server reports <code>Neo.ClientError.Security.AuthorizationExpired</code>.</p>
+</li>
+<li>
+<p>The server cannot be reached or the connection to the server is lost, including connect and read timeouts, unless that happens while waiting for the outcome of a commit (see below).
+This applies to Bolt connections (<code>jdbc:neo4j://</code>).
+When connecting through the Query API (<code>jdbc:neo4j:http://</code> or <code>jdbc:neo4j:https://</code>), a refused connection is reported as a plain, non-transient <code>SQLException</code>.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>The driver itself does not retry.
+After a transient failure, the current transaction is failed: roll it back, or simply close the connection, which rolls back any open transaction.
+If the connection to the server is lost, the connection itself is no longer usable and must be closed.
+Retry the whole unit of work, for example with a new connection from your connection pool.
+Retry libraries such as <a href="https://resilience4j.readme.io">resilience4j</a> can be configured to retry on this exception type.</p>
+</div>
+<div class="paragraph">
+<p>If the connection is lost or times out while the driver waits for the answer to a commit, the server might have committed the transaction anyway.
+Unlike the Neo4j Java Driver, the Neo4j JDBC Driver does not report this case as transient.
+It throws a plain, non-retryable <code>SQLException</code> with the SQL state <code>08007</code> (transaction resolution unknown) instead, carrying the original failure as its cause.
+Retrying blindly might apply the transaction twice: check whether the changes are in the database before you repeat them.</p>
+</div>
+<div class="admonitionblock tip">
+<table>
+<tr>
+<td class="icon">
+<i class="fa icon-tip" title="Tip"></i>
+</td>
+<td class="content">
+Make the units of work that you retry idempotent, so that running them twice has the same effect as running them once.
+Use <code>MERGE</code> instead of <code>CREATE</code>, and set values instead of incrementing them.
+</td>
+</tr>
+</table>
+</div>
+<div class="listingblock">
+<div class="title">Listing 9. Retrying an idempotent unit of work on transient failures</div>
+<div class="content">
+<pre class="CodeRay highlight"><code data-lang="java"><span class="keyword">for</span> (<span class="type">int</span> attempt = <span class="integer">1</span>; ; ++attempt) {
+    <span class="keyword">try</span> (<span class="type">var</span> con = dataSource.getConnection()) { <i class="conum" data-value="1"></i><b>(1)</b>
+        con.setAutoCommit(<span class="predefined-constant">false</span>);
+        <span class="keyword">try</span> (<span class="type">var</span> stmt = con.prepareStatement(<span class="string"><span class="delimiter">&quot;</span><span class="content">MERGE (p:Person {id: $1}) SET p.name = $2</span><span class="delimiter">&quot;</span></span>)) { <i class="conum" data-value="2"></i><b>(2)</b>
+            stmt.setString(<span class="integer">1</span>, <span class="string"><span class="delimiter">&quot;</span><span class="content">4711</span><span class="delimiter">&quot;</span></span>);
+            stmt.setString(<span class="integer">2</span>, <span class="string"><span class="delimiter">&quot;</span><span class="content">Jane</span><span class="delimiter">&quot;</span></span>);
+            stmt.executeUpdate();
+        }
+        con.commit();
+        <span class="keyword">break</span>;
+    }
+    <span class="keyword">catch</span> (SQLTransientException ex) { <i class="conum" data-value="3"></i><b>(3)</b>
+        <span class="keyword">if</span> (attempt &gt;= <span class="integer">3</span>) {
+            <span class="keyword">throw</span> ex;
+        }
+    }
+}</code></pre>
+</div>
+</div>
+<div class="colist arabic">
+<table>
+<tr>
+<td><i class="conum" data-value="1"></i><b>1</b></td>
+<td>Each attempt uses a new connection; closing it rolls back a failed transaction.</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="2"></i><b>2</b></td>
+<td><code>MERGE</code> with <code>SET</code> has the same effect when it runs twice.</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="3"></i><b>3</b></td>
+<td>Only transient failures are retried; every other <code>SQLException</code>, including an unknown commit outcome (<code>08007</code>), is passed on.</td>
+</tr>
+</table>
+</div>
+</div>
 </div>
 </div>
 <div class="sect1">
@@ -1169,7 +1262,7 @@ Those bundles cover a lot of tooling (see <a href="#available_bundles">Available
 <p>The driver&#8217;s direct, compile-time dependencies are listed below:</p>
 </div>
 <div class="listingblock">
-<div class="title">Listing 9. Dependency tree of the core driver</div>
+<div class="title">Listing 10. Dependency tree of the core driver</div>
 <div class="content">
 <pre class="CodeRay highlight"><code data-lang="text">org.neo4j:neo4j-jdbc
 +- io.github.cdimascio:dotenv-java
@@ -1225,7 +1318,7 @@ We offer a Maven BOM project, which you should import when using the individual 
 <p>For Maven, use this dependency declaration:</p>
 </div>
 <div class="listingblock">
-<div class="title">Listing 10. Maven dependency for the core Neo4j JDBC Driver artifact</div>
+<div class="title">Listing 11. Maven dependency for the core Neo4j JDBC Driver artifact</div>
 <div class="content">
 <pre class="CodeRay highlight"><code data-lang="xml"><span class="tag">&lt;dependency&gt;</span>
     <span class="tag">&lt;groupId&gt;</span>org.neo4j<span class="tag">&lt;/groupId&gt;</span>
@@ -1238,7 +1331,7 @@ We offer a Maven BOM project, which you should import when using the individual 
 <p>And for Gradle you would want to declare the following runtime dependency:</p>
 </div>
 <div class="listingblock">
-<div class="title">Listing 11. Neo4j JDBC Driver as Gradle runtime dependency</div>
+<div class="title">Listing 12. Neo4j JDBC Driver as Gradle runtime dependency</div>
 <div class="content">
 <pre class="CodeRay highlight"><code data-lang="groovy">dependencies {
     runtimeOnly <span class="string"><span class="delimiter">'</span><span class="content">org.neo4j:neo4j-jdbc:6.17.0-SNAPSHOT</span><span class="delimiter">'</span></span>
@@ -1249,7 +1342,7 @@ We offer a Maven BOM project, which you should import when using the individual 
 <p>If you want to use the SQL-to-Cypher translation from Neo4j, you need to add the following dependency in your Maven build:</p>
 </div>
 <div class="listingblock">
-<div class="title">Listing 12. Maven dependency for the default SQL to Cypher translator</div>
+<div class="title">Listing 13. Maven dependency for the default SQL to Cypher translator</div>
 <div class="content">
 <pre class="CodeRay highlight"><code data-lang="xml"><span class="tag">&lt;dependency&gt;</span>
     <span class="tag">&lt;groupId&gt;</span>org.neo4j<span class="tag">&lt;/groupId&gt;</span>
@@ -1262,7 +1355,7 @@ We offer a Maven BOM project, which you should import when using the individual 
 <p>and the same coordinates, but for Gradle:</p>
 </div>
 <div class="listingblock">
-<div class="title">Listing 13. Gradle dependency for the default SQL to Cypher translator</div>
+<div class="title">Listing 14. Gradle dependency for the default SQL to Cypher translator</div>
 <div class="content">
 <pre class="CodeRay highlight"><code data-lang="groovy">dependencies {
     runtimeOnly <span class="string"><span class="delimiter">'</span><span class="content">org.neo4j:neo4j-jdbc-translator-impl:6.17.0-SNAPSHOT</span><span class="delimiter">'</span></span>
@@ -1328,7 +1421,7 @@ The class is public API.</p>
 <p>The canonical URL format for the Neo4j JDBC Driver is</p>
 </div>
 <div class="listingblock">
-<div class="title">Listing 14. Canonical JDBC URL format for Neo4j JDBC Driver</div>
+<div class="title">Listing 15. Canonical JDBC URL format for Neo4j JDBC Driver</div>
 <div class="content">
 <pre class="CodeRay highlight"><code data-lang="text">jdbc:neo4j://&lt;host&gt;:&lt;port&gt;/&lt;database&gt;?param1=value1&amp;param2=value2</code></pre>
 </div>
@@ -1589,7 +1682,7 @@ This section likely only applies if you use the Neo4j JDBC Driver as part of app
 <p>The easiest way to acquire a connection is directly through the <code>java.sql.DriverManager</code>.</p>
 </div>
 <div class="listingblock">
-<div class="title">Listing 15. Acquiring a JDBC connection to a Neo4j server</div>
+<div class="title">Listing 16. Acquiring a JDBC connection to a Neo4j server</div>
 <div class="content">
 <pre class="CodeRay highlight"><code data-lang="java"><span class="keyword">import</span> <span class="include">java.sql.DriverManager</span>;
 <span class="keyword">import</span> <span class="include">java.sql.SQLException</span>;
@@ -1618,7 +1711,7 @@ It&#8217;s safe to use any of them, as the Neo4j JDBC Driver does no internal po
 <p>If you need access to an instance of the Neo4j driver itself, you can use the following approach:</p>
 </div>
 <div class="listingblock">
-<div class="title">Listing 16. Acquiring an instance of the Neo4j JDBC Driver</div>
+<div class="title">Listing 17. Acquiring an instance of the Neo4j JDBC Driver</div>
 <div class="content">
 <pre class="CodeRay highlight"><code data-lang="java"><span class="keyword">import</span> <span class="include">java.sql.DriverManager</span>;
 <span class="keyword">import</span> <span class="include">java.sql.SQLException</span>;
@@ -1787,7 +1880,7 @@ The configuration is additive: metadata configured for a driver instance will be
 Metadata added on a statement has precedence over connection metadata which in turn has precedence over driver metadata:</p>
 </div>
 <div class="listingblock">
-<div class="title">Listing 17. Configuring transactional metadata</div>
+<div class="title">Listing 18. Configuring transactional metadata</div>
 <div class="content">
 <pre class="CodeRay highlight"><code data-lang="java"><span class="keyword">import</span> <span class="include">java.sql.Connection</span>;
 <span class="keyword">import</span> <span class="include">java.sql.DriverManager</span>;
@@ -1855,7 +1948,7 @@ INFORMATION: {md_from_driver=v1, md_from_connection=v2, md_from_stmt=v3, will_be
 The following section includes an example configuration that sets the global logging level to <code>INFO</code>, Neo4j JDBC Driver itself to <code>DEBUG</code> and everything that is network related to <code>WARN</code>:</p>
 </div>
 <div class="listingblock">
-<div class="title">Listing 18. Logging configuration for the Neo4j JDBC Driver that logs all information</div>
+<div class="title">Listing 19. Logging configuration for the Neo4j JDBC Driver that logs all information</div>
 <div class="content">
 <pre class="CodeRay highlight"><code data-lang="properties">.level = INFO
 handlers=java.util.logging.ConsoleHandler
@@ -1888,7 +1981,7 @@ java.util.logging.SimpleFormatter.format = %1$tFT%1$tk:%1$tM:%1$tS.%1$tL%1$tz %4
 <p>Capturing logs to a file requires to change the handler:</p>
 </div>
 <div class="listingblock">
-<div class="title">Listing 19. Logging configuration for the Neo4j JDBC Driver that writes all JDBC logs to a file</div>
+<div class="title">Listing 20. Logging configuration for the Neo4j JDBC Driver that writes all JDBC logs to a file</div>
 <div class="content">
 <pre class="CodeRay highlight"><code data-lang="properties">.level = INFO
 handlers=java.util.logging.ConsoleHandler
@@ -1937,7 +2030,7 @@ The levels can be configured with the levels Spring does understand.
 The following configuration is equivalent to the one above:</p>
 </div>
 <div class="listingblock">
-<div class="title">Listing 20. Logging configuration for the Neo4j JDBC Driver in a Spring Boot configuration file</div>
+<div class="title">Listing 21. Logging configuration for the Neo4j JDBC Driver in a Spring Boot configuration file</div>
 <div class="content">
 <pre class="CodeRay highlight"><code data-lang="bash">logging.level.org.neo4j.jdbc=trace
 logging.level.org.neo4j.jdbc.result-set=warn
@@ -1955,7 +2048,7 @@ The levels can be configured with the levels Quarkus does understand.
 The following configuration is equivalent to the ones above:</p>
 </div>
 <div class="listingblock">
-<div class="title">Listing 21. Logging configuration for the Neo4j JDBC Driver in a Quarkus configuration file</div>
+<div class="title">Listing 22. Logging configuration for the Neo4j JDBC Driver in a Quarkus configuration file</div>
 <div class="content">
 <pre class="CodeRay highlight"><code data-lang="bash">quarkus.log.category.&quot;org.neo4j.jdbc&quot;.min-level=TRACE
 quarkus.log.category.&quot;org.neo4j.jdbc&quot;.level=TRACE
@@ -2035,7 +2128,7 @@ This applies to all distributed versions, including the full bundles, so that an
 For Maven, use this additional dependency declaration:</p>
 </div>
 <div class="listingblock">
-<div class="title">Listing 22. Maven dependency that allows you to configure tracing</div>
+<div class="title">Listing 23. Maven dependency that allows you to configure tracing</div>
 <div class="content">
 <pre class="CodeRay highlight"><code data-lang="xml"><span class="tag">&lt;dependency&gt;</span>
     <span class="tag">&lt;groupId&gt;</span>org.neo4j<span class="tag">&lt;/groupId&gt;</span>
@@ -2048,7 +2141,7 @@ For Maven, use this additional dependency declaration:</p>
 <p>And for Gradle you would want to declare the following runtime dependency:</p>
 </div>
 <div class="listingblock">
-<div class="title">Listing 23. Gradle dependency that allows you to configure tracing</div>
+<div class="title">Listing 24. Gradle dependency that allows you to configure tracing</div>
 <div class="content">
 <pre class="CodeRay highlight"><code data-lang="groovy">dependencies {
     runtimeOnly <span class="string"><span class="delimiter">'</span><span class="content">org.neo4j:neo4j-jdbc-tracing-micrometer:6.17.0-SNAPSHOT</span><span class="delimiter">'</span></span>
@@ -2063,7 +2156,7 @@ Micrometer Tracing allows you to bind to various tracers and exporters, such as 
 <p>Once you have a Micrometer Tracer, you can configure a <code>Neo4jDataSource</code> like this:</p>
 </div>
 <div class="listingblock">
-<div class="title">Listing 24. A <code>Neo4jDataSource</code> spawning connections that trace their usage</div>
+<div class="title">Listing 25. A <code>Neo4jDataSource</code> spawning connections that trace their usage</div>
 <div class="content">
 <pre class="CodeRay highlight"><code data-lang="java"><span class="keyword">import</span> <span class="include">javax.sql.DataSource</span>;
 
@@ -2103,7 +2196,7 @@ Micrometer Tracing allows you to bind to various tracers and exporters, such as 
 <p>You can also enable tracing on individual connections by unwrapping them into the <code>Neo4jConnection</code> extension like this:</p>
 </div>
 <div class="listingblock">
-<div class="title">Listing 25. Enable tracing for an individual connection</div>
+<div class="title">Listing 26. Enable tracing for an individual connection</div>
 <div class="content">
 <pre class="CodeRay highlight"><code data-lang="java"><span class="keyword">import</span> <span class="include">java.sql.Connection</span>;
 <span class="keyword">import</span> <span class="include">java.sql.DriverManager</span>;
@@ -2159,7 +2252,7 @@ We provide a few examples, but refer to your frameworks documentation on how to 
 <p>If you are happy to configure tracing for all connections acquired from the <code>DriverManager</code>, configure tracing like this:</p>
 </div>
 <div class="listingblock">
-<div class="title">Listing 26. Configure tracing for all drivers registered with <code>DriverManager</code></div>
+<div class="title">Listing 27. Configure tracing for all drivers registered with <code>DriverManager</code></div>
 <div class="content">
 <pre class="CodeRay highlight"><code data-lang="java"><span class="keyword">import</span> <span class="include">io.micrometer.tracing.Tracer</span>;
 <span class="keyword">import</span> <span class="include">org.neo4j.jdbc.tracing.micrometer.Neo4jTracingBridge</span>;
@@ -2189,7 +2282,7 @@ Hikari provides connection pooling, and you should not ditch that.
 There&#8217;s no need to create your own data source properties for all configuration values, you can just inject it like this:</p>
 </div>
 <div class="listingblock">
-<div class="title">Listing 27. Configure a tracing and pooled data source with Spring Boot</div>
+<div class="title">Listing 28. Configure a tracing and pooled data source with Spring Boot</div>
 <div class="content">
 <pre class="CodeRay highlight"><code data-lang="java"><span class="keyword">import</span> <span class="include">javax.sql.DataSource</span>;
 
@@ -2307,7 +2400,7 @@ The exporter should work the same for other services.
 OpenTelemetry has split its SDK into several modules, hence you will first import their BOM into your build file. Here&#8217;s an example for Maven:</p>
 </div>
 <div class="listingblock">
-<div class="title">Listing 28. Snippet from a Maven build file to include the OpenTelemetry BOM</div>
+<div class="title">Listing 29. Snippet from a Maven build file to include the OpenTelemetry BOM</div>
 <div class="content">
 <pre class="CodeRay highlight"><code data-lang="xml"><span class="tag">&lt;dependency&gt;</span>
     <span class="tag">&lt;groupId&gt;</span>io.opentelemetry<span class="tag">&lt;/groupId&gt;</span>
@@ -2342,7 +2435,7 @@ Next, bring in the following dependencies so that Spring Boot can configure the 
 <p>In the case of Dash0, the application configuration will look similar to this:</p>
 </div>
 <div class="listingblock">
-<div class="title">Listing 29. Using the OpenTelemetry exporter in Spring Boot towards Dash0</div>
+<div class="title">Listing 30. Using the OpenTelemetry exporter in Spring Boot towards Dash0</div>
 <div class="content">
 <pre class="CodeRay highlight"><code data-lang="properties">management.otlp.tracing.export.enabled=true
 management.otlp.tracing.endpoint=https://ingress.eu-west-1.aws.dash0.com/v1/traces
@@ -2478,7 +2571,7 @@ There is no need to copy the below code into your own application. We actually d
 </table>
 </div>
 <div class="listingblock">
-<div class="title">Listing 30. <code>KCAuthenticationSupplier</code>, as an example of an authentication supplier refreshing a token when necessary</div>
+<div class="title">Listing 31. <code>KCAuthenticationSupplier</code>, as an example of an authentication supplier refreshing a token when necessary</div>
 <div class="content">
 <pre class="CodeRay highlight"><code data-lang="java"><span class="keyword">import</span> <span class="include">java.io.IOException</span>;
 <span class="keyword">import</span> <span class="include">java.io.UncheckedIOException</span>;
@@ -2587,7 +2680,7 @@ There is no need to copy the below code into your own application. We actually d
 <p>Again, for using the above supplier add the following dependency to your class- or module-path and don&#8217;t copy the code, which is only displayed here as an example how you would write your own authentication supplier:</p>
 </div>
 <div class="listingblock">
-<div class="title">Listing 31. Maven dependency for the core Neo4j JDBC Driver artifact</div>
+<div class="title">Listing 32. Maven dependency for the core Neo4j JDBC Driver artifact</div>
 <div class="content">
 <pre class="CodeRay highlight"><code data-lang="xml"><span class="tag">&lt;dependency&gt;</span>
     <span class="tag">&lt;groupId&gt;</span>org.neo4j<span class="tag">&lt;/groupId&gt;</span>
@@ -2600,7 +2693,7 @@ There is no need to copy the below code into your own application. We actually d
 <p>The easiest way to use the supplier now is via the build-in loader, so that you can stick purely to the JDBC api:</p>
 </div>
 <div class="listingblock">
-<div class="title">Listing 32. Using a custom authentication supplier via the <code>authn.supplier</code> config option:</div>
+<div class="title">Listing 33. Using a custom authentication supplier via the <code>authn.supplier</code> config option:</div>
 <div class="content">
 <pre class="CodeRay highlight"><code data-lang="java"><span class="annotation">@Test</span>
 <span class="type">void</span> authenticationSupplierFactoriesShouldWork() <span class="directive">throws</span> <span class="exception">SQLException</span> {
@@ -2649,7 +2742,7 @@ There is no need to copy the below code into your own application. We actually d
 <p>The most JDBC complaint way is registering it for the global driver like this:</p>
 </div>
 <div class="listingblock">
-<div class="title">Listing 33. Registering an instance of the authentication supplier globally</div>
+<div class="title">Listing 34. Registering an instance of the authentication supplier globally</div>
 <div class="content">
 <pre class="CodeRay highlight"><code data-lang="java"><span class="keyword">import</span> <span class="include">java.sql.Connection</span>;
 <span class="keyword">import</span> <span class="include">java.sql.DriverManager</span>;
@@ -2676,7 +2769,7 @@ Hence, the above setting is most likely the easiest way for integrations with fr
 Alternatively use the driver builder or manually create an instance of the driver:</p>
 </div>
 <div class="listingblock">
-<div class="title">Listing 34. Creating an explicit instance of <code>Neo4jDriver</code> so that the <code>connect</code> overload taking in an authentication supplier is visible</div>
+<div class="title">Listing 35. Creating an explicit instance of <code>Neo4jDriver</code> so that the <code>connect</code> overload taking in an authentication supplier is visible</div>
 <div class="content">
 <pre class="CodeRay highlight"><code data-lang="java"><span class="keyword">import</span> <span class="include">java.sql.Connection</span>;
 <span class="keyword">import</span> <span class="include">java.sql.DriverManager</span>;
@@ -3068,7 +3161,7 @@ Named groups <code>start</code>, <code>reltype</code> and <code>end</code> are s
 <p>The next few examples use the <code>properties</code> config to avoid terrible long URLs in this documentation, but all the attributes can be specified via URL as well.</p>
 </div>
 <div class="listingblock">
-<div class="title">Listing 35. Disable pretty printing; only escape if necessary; configure dedicated table mappings</div>
+<div class="title">Listing 36. Disable pretty printing; only escape if necessary; configure dedicated table mappings</div>
 <div class="content">
 <pre class="CodeRay highlight"><code data-lang="java"><span class="type">var</span> properties = <span class="keyword">new</span> <span class="predefined-type">Properties</span>();
 properties.put(<span class="string"><span class="delimiter">&quot;</span><span class="content">username</span><span class="delimiter">&quot;</span></span>, <span class="string"><span class="delimiter">&quot;</span><span class="content">neo4j</span><span class="delimiter">&quot;</span></span>);
@@ -3091,7 +3184,7 @@ properties.put(<span class="string"><span class="delimiter">&quot;</span><span c
 </div>
 </div>
 <div class="listingblock">
-<div class="title">Listing 36. Parse table names into upper case</div>
+<div class="title">Listing 37. Parse table names into upper case</div>
 <div class="content">
 <pre class="CodeRay highlight"><code data-lang="java"><span class="type">var</span> properties = <span class="keyword">new</span> <span class="predefined-type">Properties</span>();
 properties.put(<span class="string"><span class="delimiter">&quot;</span><span class="content">username</span><span class="delimiter">&quot;</span></span>, <span class="string"><span class="delimiter">&quot;</span><span class="content">neo4j</span><span class="delimiter">&quot;</span></span>);
@@ -3114,7 +3207,7 @@ properties.put(<span class="string"><span class="delimiter">&quot;</span><span c
 The following example changes that prefix to <code>$</code> (the same prefix that Cypher uses):</p>
 </div>
 <div class="listingblock">
-<div class="title">Listing 37. Change parameters prefix and add mappings for join columns</div>
+<div class="title">Listing 38. Change parameters prefix and add mappings for join columns</div>
 <div class="content">
 <pre class="CodeRay highlight"><code data-lang="java"><span class="type">var</span> properties = <span class="keyword">new</span> <span class="predefined-type">Properties</span>();
 properties.put(<span class="string"><span class="delimiter">&quot;</span><span class="content">username</span><span class="delimiter">&quot;</span></span>, <span class="string"><span class="delimiter">&quot;</span><span class="content">neo4j</span><span class="delimiter">&quot;</span></span>);
@@ -3406,7 +3499,7 @@ RETURN elementId(p) AS `v$id`,
 </div>
 <hr>
 <div id="star_6b" class="listingblock">
-<div class="title">Listing 38. Ordering without specifying a table alias</div>
+<div class="title">Listing 39. Ordering without specifying a table alias</div>
 <div class="content">
 <pre class="CodeRay highlight"><code data-lang="sql"><span class="class">SELECT</span> * <span class="keyword">FROM</span> Person p <span class="keyword">ORDER</span> <span class="keyword">BY</span> name <span class="directive">ASC</span></code></pre>
 </div>
@@ -5478,7 +5571,7 @@ While <code>ON DUPLICATE KEY</code> does offer upgrade options, it assumes the p
 Although this is most certainly the case in a relational system, this translation layer that runs without a database connection doesn&#8217;t know.</p>
 </div>
 <div id="upsert1" class="listingblock">
-<div class="title">Listing 39. Upsert with <code>ON DUPLICATE KEY IGNORE</code></div>
+<div class="title">Listing 40. Upsert with <code>ON DUPLICATE KEY IGNORE</code></div>
 <div class="content">
 <pre class="CodeRay highlight"><code data-lang="sql"><span class="class">INSERT</span> <span class="class">INTO</span> Movie(title, released) <span class="keyword">VALUES</span>(<span class="error">?</span>, <span class="error">?</span>) <span class="keyword">ON</span> DUPLICATE <span class="type">KEY</span> IGNORE</code></pre>
 </div>
@@ -5489,7 +5582,7 @@ Although this is most certainly the case in a relational system, this translatio
 </div>
 </div>
 <div id="upsert2" class="listingblock">
-<div class="title">Listing 40. Upsert with <code>ON CONFLICT IGNORE</code></div>
+<div class="title">Listing 41. Upsert with <code>ON CONFLICT IGNORE</code></div>
 <div class="content">
 <pre class="CodeRay highlight"><code data-lang="sql"><span class="class">INSERT</span> <span class="class">INTO</span> actors(name, firstname) <span class="keyword">VALUES</span>(<span class="error">?</span>, <span class="error">?</span>) <span class="keyword">ON</span> CONFLICT DO NOTHING</code></pre>
 </div>
@@ -5927,7 +6020,7 @@ Check "<a href="#_restrictions">Restrictions</a>" below for more information.</p
 The native format is defined by the following <a href="https://json-schema.org">schema</a>:</p>
 </div>
 <div class="listingblock">
-<div class="title">Listing 41. JSON Schema for Cypher-backed views</div>
+<div class="title">Listing 42. JSON Schema for Cypher-backed views</div>
 <div class="content">
 <pre class="CodeRay highlight"><code data-lang="json">{
   <span class="key"><span class="delimiter">&quot;</span><span class="content">$schema</span><span class="delimiter">&quot;</span></span>: <span class="string"><span class="delimiter">&quot;</span><span class="content">http://json-schema.org/draft-07/schema#</span><span class="delimiter">&quot;</span></span>,
@@ -6050,7 +6143,7 @@ Make sure you only load view definitions from trusted sources. As stated above, 
 <p>A simple example looks like this:</p>
 </div>
 <div class="listingblock">
-<div class="title">Listing 42. A Cypher-backed view that returns all movies and their actors.</div>
+<div class="title">Listing 43. A Cypher-backed view that returns all movies and their actors.</div>
 <div class="content">
 <pre class="CodeRay highlight"><code data-lang="json">[
   {
@@ -6083,7 +6176,7 @@ Make sure you only load view definitions from trusted sources. As stated above, 
 The view can be queried as follows, with ordering and predicates being pushed down into the actual query:</p>
 </div>
 <div class="listingblock">
-<div class="title">Listing 43. Querying <code>v_movie_actors</code></div>
+<div class="title">Listing 44. Querying <code>v_movie_actors</code></div>
 <div class="content">
 <pre class="CodeRay highlight"><code data-lang="sql"><span class="class">SELECT</span> * <span class="keyword">FROM</span> v_movie_actors <span class="keyword">ORDER</span> <span class="keyword">BY</span> title</code></pre>
 </div>
@@ -6092,7 +6185,7 @@ The view can be queried as follows, with ordering and predicates being pushed do
 <p>The <code>propertyName</code> attribute of the <code>columnType</code> object can be used to refer to properties of a Cypher entity (either a node or relationship) as shown in the following example:</p>
 </div>
 <div class="listingblock">
-<div class="title">Listing 44. Defining a view that uses a virtual column (the id function) and an entity returned by the Cypher query</div>
+<div class="title">Listing 45. Defining a view that uses a virtual column (the id function) and an entity returned by the Cypher query</div>
 <div class="content">
 <pre class="CodeRay highlight"><code data-lang="json">[
   {
@@ -6117,7 +6210,7 @@ The view can be queried as follows, with ordering and predicates being pushed do
 <p>Which can now be queried as</p>
 </div>
 <div class="listingblock">
-<div class="title">Listing 45. Querying <code>v_people</code></div>
+<div class="title">Listing 46. Querying <code>v_people</code></div>
 <div class="content">
 <pre class="CodeRay highlight"><code data-lang="sql"><span class="class">SELECT</span> * <span class="keyword">FROM</span> v_people <span class="keyword">WHERE</span> name <span class="keyword">LIKE</span> <span class="string"><span class="delimiter">'</span><span class="content">A%</span><span class="delimiter">'</span></span> <span class="keyword">ORDER</span> <span class="keyword">BY</span> name</code></pre>
 </div>
@@ -6182,7 +6275,7 @@ the Neo4j JDBC driver utilizes those for turning nodes and relationships into JS
 <p>Put the following dependency on your class- or module path to enable mapping into objects of type <code>JsonNode</code>:</p>
 </div>
 <div class="listingblock">
-<div class="title">Listing 46. Required dependency for Object mapping through Jackson Databind</div>
+<div class="title">Listing 47. Required dependency for Object mapping through Jackson Databind</div>
 <div class="content">
 <pre class="CodeRay highlight"><code data-lang="xml"><span class="tag">&lt;dependency&gt;</span>
     <span class="tag">&lt;groupId&gt;</span>com.fasterxml.jackson.core<span class="tag">&lt;/groupId&gt;</span>
@@ -6195,7 +6288,7 @@ the Neo4j JDBC driver utilizes those for turning nodes and relationships into JS
 <p>You now can pass <code>JsonObject.class</code> as type parameter to any overload of <code>getObject</code> on a <code>ResultSet</code> that supports a type parameter to retrieve JSON like this:</p>
 </div>
 <div class="listingblock">
-<div class="title">Listing 47. Retrieving a list of nodes as JSON Array</div>
+<div class="title">Listing 48. Retrieving a list of nodes as JSON Array</div>
 <div class="content">
 <pre class="CodeRay highlight"><code data-lang="java"><span class="keyword">import</span> <span class="include">java.io.StringWriter</span>;
 <span class="keyword">import</span> <span class="include">java.sql.DriverManager</span>;
@@ -6263,7 +6356,7 @@ This structure is aligned with the <a href="https://neo4j.com/docs/query-api/cur
 <p>Here&#8217;s one example that shows a query that structures the result of matching all movies and their actors into maps, collects them as a list, retrieves that again as a JSON node, which can ultimately mapped by Jacksons Object mapper into a list of domain objects:</p>
 </div>
 <div class="listingblock">
-<div class="title">Listing 48. Mapping JSON nodes into domain objects</div>
+<div class="title">Listing 49. Mapping JSON nodes into domain objects</div>
 <div class="content">
 <pre class="CodeRay highlight"><code data-lang="java"><span class="keyword">import</span> <span class="include">java.sql.DriverManager</span>;
 <span class="keyword">import</span> <span class="include">java.util.List</span>;
@@ -6320,7 +6413,7 @@ This structure is aligned with the <a href="https://neo4j.com/docs/query-api/cur
 <p>Of course, writing back JSON nodes does work, too:</p>
 </div>
 <div class="listingblock">
-<div class="title">Listing 49. Using JSON Nodes as parameters</div>
+<div class="title">Listing 50. Using JSON Nodes as parameters</div>
 <div class="content">
 <pre class="CodeRay highlight"><code data-lang="java"><span class="keyword">import</span> <span class="include">java.sql.DriverManager</span>;
 
@@ -6631,6 +6724,7 @@ The most important change that you need to make is removing the dependency on <c
 </div>
 <div class="paragraph">
 <p>As with any persistent database connection you want to cater for failed transactions.
+Failures that the Java Driver would retry are reported as <code>java.sql.SQLTransientException</code> (see <a href="#error-handling">Error handling and retries</a>).
 We made good experience with <a href="https://resilience4j.readme.io">resilience4j</a> which fits in well with common Java frameworks, such as Spring Boot.</p>
 </div>
 <div class="paragraph">
@@ -6708,7 +6802,7 @@ For more information, see <a href="#s2c_star_selects">Star-Selects</a>.</p>
 </div>
 <div id="footer">
 <div id="footer-text">
-Last updated 2026-12-21 16:02:52 UTC
+Last updated 2026-12-21 16:05:06 UTC
 </div>
 </div>
 </body>
