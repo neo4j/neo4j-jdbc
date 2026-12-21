@@ -45,6 +45,7 @@ import org.neo4j.bolt.connection.AuthTokens;
 import org.neo4j.bolt.connection.BoltConnection;
 import org.neo4j.bolt.connection.ResponseHandler;
 import org.neo4j.bolt.connection.TransactionType;
+import org.neo4j.bolt.connection.exception.BoltConnectionReadTimeoutException;
 import org.neo4j.bolt.connection.exception.BoltException;
 import org.neo4j.bolt.connection.exception.BoltFailureException;
 import org.neo4j.bolt.connection.exception.BoltServiceUnavailableException;
@@ -736,7 +737,32 @@ class DefaultTransactionImplTests {
 	}
 
 	@ParameterizedTest
-	@MethodSource("getNetworkTransactionMethodRunners")
+	@MethodSource("getCommittingNetworkTransactionMethodRunners")
+	void shouldReportUnknownCommitOutcomeAsNonRetryable(TransactionMethodRunner runner) {
+		var boltConnection = mockBoltConnection();
+		var fatalExceptionHandler = mock(DefaultTransactionImpl.FatalExceptionHandler.class);
+		var failure = new BoltConnectionReadTimeoutException("Read timed out");
+		given(boltConnection.writeAndFlush(any(), anyList(), any()))
+			.willReturn(CompletableFuture.failedFuture(failure));
+
+		this.transaction = new DefaultTransactionImpl(boltConnection, null, null, fatalExceptionHandler, true, true,
+				AccessMode.WRITE, null, "aBeautifulDatabase", state -> {
+				}, Authentication.usernameAndPassword("foo", "bar"),
+				() -> BoltConnectionObservations.NoopBoltObservationProvider.INSTANCE);
+
+		assertThatThrownBy(() -> runner.run(this.transaction)).isExactlyInstanceOf(Neo4jException.class)
+			.isNotInstanceOf(SQLTransientException.class)
+			.hasCause(failure)
+			.hasMessageStartingWith("connection exception - Transaction resolution unknown")
+			.extracting(ex -> ((SQLException) ex).getSQLState())
+			.isEqualTo("08007");
+		assertThat(this.transaction.getState()).isEqualTo(Neo4jTransaction.State.FAILED);
+		then(fatalExceptionHandler).should()
+			.handle(any(SQLException.class), ArgumentMatchers.argThat(ex -> "08007".equals(ex.getSQLState())));
+	}
+
+	@ParameterizedTest
+	@MethodSource("getNonCommittingNetworkTransactionMethodRunners")
 	void shouldThrowTransientExceptionAndNotifyExceptionHandlerOnServiceUnavailable(TransactionMethodRunner runner) {
 		var boltConnection = mockBoltConnection();
 		var fatalExceptionHandler = mock(DefaultTransactionImpl.FatalExceptionHandler.class);
@@ -852,6 +878,22 @@ class DefaultTransactionImplTests {
 						Collections.emptyMap(), -1, false)),
 				Arguments.of((TransactionMethodRunner) Neo4jTransaction::commit),
 				Arguments.of((TransactionMethodRunner) Neo4jTransaction::rollback));
+	}
+
+	static Stream<Arguments> getNonCommittingNetworkTransactionMethodRunners() {
+		return Stream.of(
+				Arguments.of((TransactionMethodRunner) transaction -> transaction.runAndPull("query",
+						Collections.emptyMap(), -1, 0)),
+				Arguments.of((TransactionMethodRunner) transaction -> transaction.runAndDiscard("query",
+						Collections.emptyMap(), -1, false)),
+				Arguments.of((TransactionMethodRunner) Neo4jTransaction::rollback));
+	}
+
+	static Stream<Arguments> getCommittingNetworkTransactionMethodRunners() {
+		return Stream.of(
+				Arguments.of((TransactionMethodRunner) transaction -> transaction.runAndDiscard("query",
+						Collections.emptyMap(), -1, true)),
+				Arguments.of((TransactionMethodRunner) Neo4jTransaction::commit));
 	}
 
 	private static List<Message> messageTypeMatcher(List<Class<? extends Message>> messageTypes) {

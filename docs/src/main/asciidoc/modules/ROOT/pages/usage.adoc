@@ -101,7 +101,7 @@ These are the same scenarios in which the Neo4j Java Driver raises a `RetryableE
 * The server reports an error in the `Neo.TransientError` classification, such as a deadlock, a lock acquisition timeout, or an unavailable database.
   `Neo.TransientError.Transaction.Terminated` and `Neo.TransientError.Transaction.LockClientStopped` are not retryable.
 * The server reports `Neo.ClientError.Security.AuthorizationExpired`.
-* The server cannot be reached or the connection to the server is lost, including connect and read timeouts.
+* The server cannot be reached or the connection to the server is lost, including connect and read timeouts, unless that happens while waiting for the outcome of a commit (see below).
   This applies to Bolt connections (`jdbc:neo4j://`).
   When connecting through the Query API (`jdbc:neo4j:http://` or `jdbc:neo4j:https://`), a refused connection is reported as a plain, non-transient `SQLException`.
 
@@ -111,9 +111,12 @@ If the connection to the server is lost, the connection itself is no longer usab
 Retry the whole unit of work, for example with a new connection from your connection pool.
 Retry libraries such as https://resilience4j.readme.io[resilience4j] can be configured to retry on this exception type.
 
-IMPORTANT: A transient failure does not always mean that nothing has been written.
 If the connection is lost or times out while the driver waits for the answer to a commit, the server might have committed the transaction anyway.
-Like transaction functions in the Neo4j Java Driver, a unit of work that you retry must therefore be idempotent: running it twice must have the same effect as running it once.
+Unlike the Neo4j Java Driver, the Neo4j JDBC Driver does not report this case as transient.
+It throws a plain, non-retryable `SQLException` with the SQL state `08007` (transaction resolution unknown) instead, carrying the original failure as its cause.
+Retrying blindly might apply the transaction twice: check whether the changes are in the database before you repeat them.
+
+TIP: Make the units of work that you retry idempotent, so that running them twice has the same effect as running them once.
 Use `MERGE` instead of `CREATE`, and set values instead of incrementing them.
 
 [source,java]
@@ -138,5 +141,5 @@ for (int attempt = 1; ; ++attempt) {
 }
 ----
 <.> Each attempt uses a new connection; closing it rolls back a failed transaction.
-<.> `MERGE` with `SET` has the same effect when it runs twice, so retrying it is safe even if the first commit went through.
-<.> Only transient failures are retried; every other `SQLException` is passed on.
+<.> `MERGE` with `SET` has the same effect when it runs twice.
+<.> Only transient failures are retried; every other `SQLException`, including an unknown commit outcome (`08007`), is passed on.

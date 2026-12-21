@@ -159,7 +159,7 @@ final class DefaultTransactionImpl implements Neo4jTransaction {
 			.thenCompose(ignored -> handler.summaries())
 			.thenApply(DefaultTransactionImpl::asDiscardResponse)
 			.toCompletableFuture();
-		var response = execute(responsesFuture, timeout);
+		var response = execute(responsesFuture, timeout, commit);
 		if (!State.COMMITTED.equals(this.state)) {
 			this.state = commit ? State.COMMITTED : State.READY;
 		}
@@ -211,7 +211,7 @@ final class DefaultTransactionImpl implements Neo4jTransaction {
 				}
 			})
 			.toCompletableFuture();
-		execute(responsesFuture, 0);
+		execute(responsesFuture, 0, true);
 		this.openResults.clear();
 	}
 
@@ -258,6 +258,23 @@ final class DefaultTransactionImpl implements Neo4jTransaction {
 	}
 
 	private <T> T execute(CompletableFuture<T> future, int timeout) throws SQLException {
+		return execute(future, timeout, false);
+	}
+
+	/**
+	 * Waits for the given future and turns failures into SQL exceptions.
+	 * @param future the future to wait for
+	 * @param timeout the timeout in seconds, {@literal 0} or less waits forever
+	 * @param commits {@literal true} if the messages behind the future contain a
+	 * {@code COMMIT}
+	 * @param <T> the type of the result
+	 * @return the result of the future
+	 * @throws SQLException if the future fails. When the messages contain a
+	 * {@code COMMIT} and the failure isn't an answer from the server, the outcome of the
+	 * commit is unknown: this is reported as a non-retryable exception with
+	 * {@link GQLError#$08007}, because retrying might apply the transaction twice.
+	 */
+	private <T> T execute(CompletableFuture<T> future, int timeout, boolean commits) throws SQLException {
 		try {
 			return (timeout > 0) ? future.get(timeout, TimeUnit.SECONDS) : future.get();
 		}
@@ -278,12 +295,23 @@ final class DefaultTransactionImpl implements Neo4jTransaction {
 
 			var parameters = Neo4jExceptionParameters.withMessageAndCause("An error occurred while handling request",
 					cause);
-			SQLException sqlException = parameters.isTransient() ? new Neo4jTransientException(parameters)
-					: new Neo4jException(parameters);
-
 			// The parameters carry the unwrapped cause, use the same for deciding
-			// whether the connection is still usable
-			if (parameters.cause() instanceof BoltFailureException) {
+			// whether the server answered and whether the connection is still usable
+			var serverAnswered = parameters.cause() instanceof BoltFailureException;
+
+			SQLException sqlException;
+			if (commits && !serverAnswered) {
+				sqlException = new Neo4jException(GQLError.$08007.causedBy(parameters.cause())
+					.withTemplatedMessage(parameters.cause().getMessage()));
+			}
+			else if (parameters.isTransient()) {
+				sqlException = new Neo4jTransientException(parameters);
+			}
+			else {
+				sqlException = new Neo4jException(parameters);
+			}
+
+			if (serverAnswered) {
 				fail(new Neo4jException(GQLError.$25N02.withMessage("The transaction is no longer valid")));
 			}
 			else {

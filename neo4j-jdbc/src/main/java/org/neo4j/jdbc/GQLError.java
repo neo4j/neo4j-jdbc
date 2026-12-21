@@ -41,6 +41,11 @@ enum GQLError {
 	$08000(""),
 	/**
 	 * See <a href=
+	 * "https://neo4j.com/docs/status-codes/current/errors/gql-errors/#_08007">08007</a>.
+	 */
+	$08007("Transaction resolution unknown, the connection was lost while waiting for the outcome of a commit, the transaction may or may not have been committed: %s"),
+	/**
+	 * See <a href=
 	 * "https://neo4j.com/docs/status-codes/current/errors/gql-errors/#_22000">22000</a>.
 	 */
 	$22000(""),
@@ -127,9 +132,9 @@ enum GQLError {
 
 	private final String messageTemplate;
 
-	private static final Map<String, String> PREFIXES = Map.of("22", "data exception", "25",
-			"invalid transaction state", "2D", "invalid transaction termination", "40", "transaction rollback", "42",
-			"syntax error or access rule violation", "50", "general processing exception");
+	private static final Map<String, String> PREFIXES = Map.of("08", "connection exception", "22", "data exception",
+			"25", "invalid transaction state", "2D", "invalid transaction termination", "40", "transaction rollback",
+			"42", "syntax error or access rule violation", "50", "general processing exception");
 
 	GQLError(String messageTemplate) {
 		this.messageTemplate = messageTemplate;
