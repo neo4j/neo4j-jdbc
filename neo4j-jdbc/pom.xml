@@ -36,6 +36,8 @@
 
 	<properties>
 		<sonar.coverage.jacoco.xmlReportPaths>${basedir}/../${aggregate.report.dir}</sonar.coverage.jacoco.xmlReportPaths>
+		<!-- Both exceptions must extend different JDBC base classes, so their shared GQL status code cannot be inherited -->
+		<sonar.cpd.exclusions>**/org/neo4j/jdbc/Neo4jException.java,**/org/neo4j/jdbc/Neo4jTransientException.java</sonar.cpd.exclusions>
 	</properties>
 
 	<dependencyManagement>
