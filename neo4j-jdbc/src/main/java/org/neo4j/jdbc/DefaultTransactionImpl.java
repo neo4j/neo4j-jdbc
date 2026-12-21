@@ -281,7 +281,9 @@ final class DefaultTransactionImpl implements Neo4jTransaction {
 			SQLException sqlException = parameters.isTransient() ? new Neo4jTransientException(parameters)
 					: new Neo4jException(parameters);
 
-			if (cause instanceof BoltFailureException) {
+			// The parameters carry the unwrapped cause, use the same for deciding
+			// whether the connection is still usable
+			if (parameters.cause() instanceof BoltFailureException) {
 				fail(new Neo4jException(GQLError.$25N02.withMessage("The transaction is no longer valid")));
 			}
 			else {

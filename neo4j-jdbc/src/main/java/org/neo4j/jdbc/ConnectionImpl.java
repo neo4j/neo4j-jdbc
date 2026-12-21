@@ -673,11 +673,11 @@ final class ConnectionImpl implements Neo4jConnection {
 			throw new Neo4jException(withInternal(ex, "The thread has been interrupted."));
 		}
 		catch (ExecutionException ex) {
-			var cause = Optional.ofNullable(ex.getCause()).orElse(ex);
-			if (!(cause instanceof BoltFailureException)) {
+			var parameters = withCause(Optional.ofNullable(ex.getCause()).orElse(ex));
+			// The parameters carry the unwrapped cause
+			if (!(parameters.cause() instanceof BoltFailureException)) {
 				this.fatalException = new Neo4jException(
 						GQLError.$08000.withMessage("The connection is no longer valid"));
-				var parameters = withCause(cause);
 				handleFatalException(this.fatalException, parameters.isTransient()
 						? new Neo4jTransientException(parameters) : new Neo4jException(parameters));
 			}

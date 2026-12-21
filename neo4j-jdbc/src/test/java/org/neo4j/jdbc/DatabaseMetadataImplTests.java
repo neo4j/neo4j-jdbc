@@ -21,6 +21,7 @@ package org.neo4j.jdbc;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.SQLException;
+import java.sql.SQLTransientException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -29,26 +30,34 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.stream.Stream;
 
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.Mockito;
 import org.neo4j.bolt.connection.BoltConnection;
 import org.neo4j.bolt.connection.BoltConnectionProvider;
 import org.neo4j.bolt.connection.BoltConnectionProviderFactory;
 import org.neo4j.bolt.connection.LoggingProvider;
+import org.neo4j.bolt.connection.exception.BoltServiceUnavailableException;
 import org.neo4j.bolt.connection.observation.ObservationProvider;
 import org.neo4j.bolt.connection.values.ValueFactory;
+import org.neo4j.jdbc.values.Record;
 import org.neo4j.jdbc.values.Type;
+import org.neo4j.jdbc.values.Value;
+import org.neo4j.jdbc.values.Values;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
 
@@ -66,6 +75,31 @@ class DatabaseMetadataImplTests {
 		given(this.boltConnectionProvider.connect(any(), any(), any(), any(), anyInt(), anyLong(), any(), any(), any(),
 				any(), any()))
 			.willReturn(mockedFuture);
+	}
+
+	static Stream<Arguments> transientFailuresShouldNotBeCached() {
+		return Stream.of(Arguments.of("available", (Capability) DatabaseMetadataImpl::isApocAvailable),
+				Arguments.of("enabled", (Capability) DatabaseMetadataImpl::isVirtualGraph));
+	}
+
+	@ParameterizedTest
+	@MethodSource
+	void transientFailuresShouldNotBeCached(String key, Capability capability) throws SQLException {
+		var connection = mock(ConnectionImpl.class);
+		given(connection.unwrap(ConnectionImpl.class)).willReturn(connection);
+		var pullResponse = mock(Neo4jTransaction.PullResponse.class);
+		given(pullResponse.records()).willReturn(List.of(Record.of(List.of(key), new Value[] { Values.value(true) })));
+		var transaction = mock(Neo4jTransaction.class);
+		given(transaction.runAndPull(anyString(), any(), anyInt(), anyInt()))
+			.willReturn(new Neo4jTransaction.RunAndPullResponses(mock(), pullResponse));
+		given(connection.newMetadataTransaction(any()))
+			.willThrow(new Neo4jTransientException(
+					Neo4jExceptionParameters.withCause(new BoltServiceUnavailableException("Connection refused"))))
+			.willReturn(transaction);
+
+		var metaData = new DatabaseMetadataImpl(connection, false, 1000, List.of());
+		assertThatExceptionOfType(SQLTransientException.class).isThrownBy(() -> capability.check(metaData));
+		assertThat(capability.check(metaData)).isTrue();
 	}
 
 	@Test
@@ -340,6 +374,13 @@ class DatabaseMetadataImplTests {
 			throw new RuntimeException(ex);
 		}
 		return new DatabaseMetadataImpl(connection, false, 1000, Set.of());
+	}
+
+	@FunctionalInterface
+	interface Capability {
+
+		boolean check(DatabaseMetadataImpl metaData) throws SQLException;
+
 	}
 
 }

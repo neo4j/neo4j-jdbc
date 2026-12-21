@@ -102,29 +102,41 @@ These are the same scenarios in which the Neo4j Java Driver raises a `RetryableE
   `Neo.TransientError.Transaction.Terminated` and `Neo.TransientError.Transaction.LockClientStopped` are not retryable.
 * The server reports `Neo.ClientError.Security.AuthorizationExpired`.
 * The server cannot be reached or the connection to the server is lost, including connect and read timeouts.
+  This applies to Bolt connections (`jdbc:neo4j://`).
+  When connecting through the Query API (`jdbc:neo4j:http://` or `jdbc:neo4j:https://`), a refused connection is reported as a plain, non-transient `SQLException`.
 
 The driver itself does not retry.
-After a transient failure, the current transaction is failed and must be rolled back.
+After a transient failure, the current transaction is failed: roll it back, or simply close the connection, which rolls back any open transaction.
 If the connection to the server is lost, the connection itself is no longer usable and must be closed.
 Retry the whole unit of work, for example with a new connection from your connection pool.
 Retry libraries such as https://resilience4j.readme.io[resilience4j] can be configured to retry on this exception type.
 
+IMPORTANT: A transient failure does not always mean that nothing has been written.
+If the connection is lost or times out while the driver waits for the answer to a commit, the server might have committed the transaction anyway.
+Like transaction functions in the Neo4j Java Driver, a unit of work that you retry must therefore be idempotent: running it twice must have the same effect as running it once.
+Use `MERGE` instead of `CREATE`, and set values instead of incrementing them.
+
 [source,java]
-.Retrying on transient failures
+.Retrying an idempotent unit of work on transient failures
 ----
 for (int attempt = 1; ; ++attempt) {
-    try (var con = dataSource.getConnection()) {
+    try (var con = dataSource.getConnection()) { // <.>
         con.setAutoCommit(false);
-        try (var stmt = con.createStatement()) {
-            stmt.executeUpdate("MATCH (n:Counter) SET n.value = n.value + 1");
+        try (var stmt = con.prepareStatement("MERGE (p:Person {id: $1}) SET p.name = $2")) { // <.>
+            stmt.setString(1, "4711");
+            stmt.setString(2, "Jane");
+            stmt.executeUpdate();
         }
         con.commit();
         break;
     }
-    catch (SQLTransientException ex) {
+    catch (SQLTransientException ex) { // <.>
         if (attempt >= 3) {
             throw ex;
         }
     }
 }
 ----
+<.> Each attempt uses a new connection; closing it rolls back a failed transaction.
+<.> `MERGE` with `SET` has the same effect when it runs twice, so retrying it is safe even if the first commit went through.
+<.> Only transient failures are retried; every other `SQLException` is passed on.

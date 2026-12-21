@@ -25,6 +25,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
@@ -709,6 +710,28 @@ class DefaultTransactionImplTests {
 			.hasCause(failure);
 		assertThat(this.transaction.getState()).isEqualTo(Neo4jTransaction.State.FAILED);
 		assertThat(this.transaction.isRunnable()).isFalse();
+		then(fatalExceptionHandler).shouldHaveNoInteractions();
+	}
+
+	@ParameterizedTest
+	@MethodSource("getNetworkTransactionMethodRunners")
+	void shouldNotTreatNestedServerFailureAsFatal(TransactionMethodRunner runner) {
+		var boltConnection = mockBoltConnection();
+		var fatalExceptionHandler = mock(DefaultTransactionImpl.FatalExceptionHandler.class);
+		var failure = new BoltFailureException("Neo.TransientError.Transaction.DeadlockDetected", "Deadlock", "50N42",
+				"general processing exception", Map.of(), null);
+		// CompletableFuture#get strips one completion exception, so wrap it twice
+		given(boltConnection.writeAndFlush(any(), anyList(), any()))
+			.willReturn(CompletableFuture.failedFuture(new CompletionException(new CompletionException(failure))));
+
+		this.transaction = new DefaultTransactionImpl(boltConnection, null, null, fatalExceptionHandler, true, true,
+				AccessMode.WRITE, null, "aBeautifulDatabase", state -> {
+				}, Authentication.usernameAndPassword("foo", "bar"),
+				() -> BoltConnectionObservations.NoopBoltObservationProvider.INSTANCE);
+
+		assertThatThrownBy(() -> runner.run(this.transaction)).isInstanceOf(SQLTransientException.class)
+			.hasCause(failure);
+		assertThat(this.transaction.getState()).isEqualTo(Neo4jTransaction.State.FAILED);
 		then(fatalExceptionHandler).shouldHaveNoInteractions();
 	}
 
