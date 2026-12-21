@@ -19,7 +19,6 @@
 package org.neo4j.jdbc;
 
 import java.sql.SQLException;
-import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletionException;
@@ -175,15 +174,6 @@ record Neo4jExceptionParameters(String reason, String sqlState, Throwable cause,
 	Neo4jExceptionParameters asTransient() {
 		return new Neo4jExceptionParameters(this.reason, this.sqlState, this.cause, this.diagnosticRecord,
 				this.gqlCause, true);
-	}
-
-	/**
-	 * Returns a copy of the diagnostic record as hash map, so that it can be stored in a
-	 * serializable field. The copy is always a new map, never the original.
-	 * @return a copy of the diagnostic record as hash map
-	 */
-	HashMap<String, String> diagnosticRecordAsHashMap() {
-		return new HashMap<>(this.diagnosticRecord);
 	}
 
 }

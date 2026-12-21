@@ -20,7 +20,6 @@ package org.neo4j.jdbc;
 
 import java.io.Serial;
 import java.sql.SQLException;
-import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 
@@ -37,14 +36,16 @@ final class Neo4jException extends SQLException implements GqlStatusObject {
 	@Serial
 	private static final long serialVersionUID = 4192957098450787651L;
 
-	private final HashMap<String, String> diagnosticRecord;
+	@SuppressWarnings("serial") // Always holds the result of Map.copyOf, which is
+								// serializable
+	private final Map<String, String> diagnosticRecord;
 
 	private final GqlStatusObject gqlCause;
 
 	Neo4jException(Neo4jExceptionParameters parameters) {
 		super(parameters.reason(), parameters.sqlState(), parameters.cause());
 
-		this.diagnosticRecord = parameters.diagnosticRecordAsHashMap();
+		this.diagnosticRecord = Map.copyOf(parameters.diagnosticRecord());
 		this.gqlCause = parameters.gqlCause();
 	}
 
@@ -60,7 +61,7 @@ final class Neo4jException extends SQLException implements GqlStatusObject {
 
 	@Override
 	public Map<String, String> diagnosticRecord() {
-		return Map.copyOf(this.diagnosticRecord);
+		return this.diagnosticRecord;
 	}
 
 	@Override
