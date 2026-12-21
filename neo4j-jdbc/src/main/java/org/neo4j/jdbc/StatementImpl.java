@@ -55,7 +55,6 @@ import java.util.logging.Logger;
 
 import org.neo4j.bolt.connection.SummaryCounters;
 import org.neo4j.cypherdsl.support.schema_name.SchemaNames;
-import org.neo4j.jdbc.Neo4jException.GQLError;
 import org.neo4j.jdbc.Neo4jTransaction.ResultSummary;
 import org.neo4j.jdbc.Neo4jTransaction.RunAndPullResponses;
 import org.neo4j.jdbc.events.Neo4jEvent;

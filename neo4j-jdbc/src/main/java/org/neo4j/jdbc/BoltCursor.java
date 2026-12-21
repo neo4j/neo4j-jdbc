@@ -92,7 +92,7 @@ final class BoltCursor extends AbstractCursor {
 	@Override
 	public void setFetchSize(int fetchSize) throws SQLException {
 		if (fetchSize <= 0) {
-			throw new Neo4jException(Neo4jException.GQLError.$22N02.withTemplatedMessage("fetch size", fetchSize));
+			throw new Neo4jException(GQLError.$22N02.withTemplatedMessage("fetch size", fetchSize));
 		}
 		this.fetchSize = fetchSize;
 	}

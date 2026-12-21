@@ -87,3 +87,44 @@ try (
     }
 }
 ----
+
+[#error-handling]
+== Error handling and retries
+
+All errors are reported as `java.sql.SQLException`.
+Errors that originate from the server carry the GQL status code of the server as SQL state.
+
+Some failures are transient: if the failed operation is retried, it might succeed.
+The Neo4j JDBC Driver reports these failures as `java.sql.SQLTransientException`, a subclass of `SQLException`.
+These are the same scenarios in which the Neo4j Java Driver raises a `RetryableException` and retries transaction functions:
+
+* The server reports an error in the `Neo.TransientError` classification, such as a deadlock, a lock acquisition timeout, or an unavailable database.
+  `Neo.TransientError.Transaction.Terminated` and `Neo.TransientError.Transaction.LockClientStopped` are not retryable.
+* The server reports `Neo.ClientError.Security.AuthorizationExpired`.
+* The server cannot be reached or the connection to the server is lost, including connect and read timeouts.
+
+The driver itself does not retry.
+After a transient failure, the current transaction is failed and must be rolled back.
+If the connection to the server is lost, the connection itself is no longer usable and must be closed.
+Retry the whole unit of work, for example with a new connection from your connection pool.
+Retry libraries such as https://resilience4j.readme.io[resilience4j] can be configured to retry on this exception type.
+
+[source,java]
+.Retrying on transient failures
+----
+for (int attempt = 1; ; ++attempt) {
+    try (var con = dataSource.getConnection()) {
+        con.setAutoCommit(false);
+        try (var stmt = con.createStatement()) {
+            stmt.executeUpdate("MATCH (n:Counter) SET n.value = n.value + 1");
+        }
+        con.commit();
+        break;
+    }
+    catch (SQLTransientException ex) {
+        if (attempt >= 3) {
+            throw ex;
+        }
+    }
+}
+----

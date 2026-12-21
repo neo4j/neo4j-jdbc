@@ -48,7 +48,6 @@ import org.neo4j.bolt.connection.message.Messages;
 import org.neo4j.bolt.connection.observation.ObservationProvider;
 import org.neo4j.bolt.connection.summary.PullSummary;
 import org.neo4j.bolt.connection.values.Value;
-import org.neo4j.jdbc.Neo4jException.GQLError;
 import org.neo4j.jdbc.authn.spi.Authentication;
 import org.neo4j.jdbc.internal.bolt.BoltAdapters;
 import org.neo4j.jdbc.values.Record;
@@ -277,8 +276,7 @@ final class DefaultTransactionImpl implements Neo4jTransaction {
 				cause = ex;
 			}
 
-			var sqlException = new Neo4jException(
-					Neo4jException.withMessageAndCause("An error occurred while handling request", cause));
+			var sqlException = Neo4jException.fromCause("An error occurred while handling request", cause);
 
 			if (cause instanceof BoltFailureException) {
 				fail(new Neo4jException(GQLError.$25N02.withMessage("The transaction is no longer valid")));

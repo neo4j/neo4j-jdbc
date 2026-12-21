@@ -24,7 +24,6 @@ import java.sql.Types;
 import java.util.List;
 import java.util.Objects;
 
-import org.neo4j.jdbc.Neo4jException.GQLError;
 import org.neo4j.jdbc.values.BooleanValue;
 import org.neo4j.jdbc.values.BytesValue;
 import org.neo4j.jdbc.values.DateTimeValue;

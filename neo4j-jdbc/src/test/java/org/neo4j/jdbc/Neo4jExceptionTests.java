@@ -18,10 +18,25 @@
  */
 package org.neo4j.jdbc;
 
+import java.io.IOException;
+import java.sql.SQLTransientException;
 import java.util.Map;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutionException;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.neo4j.bolt.connection.exception.BoltClientException;
+import org.neo4j.bolt.connection.exception.BoltConnectionAcquisitionException;
+import org.neo4j.bolt.connection.exception.BoltConnectionInitialisationTimeoutException;
+import org.neo4j.bolt.connection.exception.BoltConnectionReadTimeoutException;
+import org.neo4j.bolt.connection.exception.BoltFailureException;
 import org.neo4j.bolt.connection.exception.BoltGqlErrorException;
+import org.neo4j.bolt.connection.exception.BoltServiceUnavailableException;
+import org.neo4j.bolt.connection.exception.BoltTransientException;
 import org.neo4j.jdbc.internal.bolt.BoltAdapters;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -41,6 +56,88 @@ class Neo4jExceptionTests {
 		assertThat(dr).containsEntry("a", "b");
 		// noinspection DataFlowIssue
 		assertThatExceptionOfType(UnsupportedOperationException.class).isThrownBy(() -> dr.put("c", "d"));
+	}
+
+	static BoltFailureException failure(String code) {
+		return new BoltFailureException(code, "Something went wrong", "50N42", "general processing exception",
+				Map.of("a", BoltAdapters.getValueFactory().value("b")), null);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "Neo.TransientError.Transaction.DeadlockDetected",
+			"Neo.TransientError.Transaction.LockAcquisitionTimeout", "Neo.TransientError.General.DatabaseUnavailable",
+			"Neo.TransientError.General.MemoryPoolOutOfMemoryError", "Neo.ClientError.Security.AuthorizationExpired" })
+	void retryableServerFailuresShouldBeTransient(String code) {
+
+		var cause = failure(code);
+		var ex = Neo4jException.fromCause("n/a", cause);
+		assertThat((Throwable) ex).isExactlyInstanceOf(Neo4jTransientException.class)
+			.isInstanceOf(SQLTransientException.class);
+		assertThat(ex.getSQLState()).isEqualTo("50N42");
+		assertThat(ex.getCause()).isSameAs(cause);
+		assertThat((Throwable) ex).isInstanceOfSatisfying(GqlStatusObject.class, gqlStatusObject -> {
+			assertThat(gqlStatusObject.gqlStatus()).isEqualTo("50N42");
+			assertThat(gqlStatusObject.diagnosticRecord()).containsEntry("a", "b");
+		});
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "Neo.TransientError.Transaction.Terminated",
+			"Neo.TransientError.Transaction.LockClientStopped", "Neo.ClientError.Statement.SyntaxError",
+			"Neo.ClientError.Security.Unauthorized", "Neo.ClientError.Security.TokenExpired",
+			"Neo.ClientError.Cluster.NotALeader", "Neo.DatabaseError.General.UnknownError" })
+	void otherServerFailuresShouldNotBeTransient(String code) {
+
+		var ex = Neo4jException.fromCause("n/a", failure(code));
+		assertThat((Throwable) ex).isExactlyInstanceOf(Neo4jException.class)
+			.isNotInstanceOf(SQLTransientException.class);
+		assertThat(ex.getSQLState()).isEqualTo("50N42");
+	}
+
+	static Stream<Throwable> retryableClientSideFailures() {
+		return Stream.of(new BoltServiceUnavailableException("Connection to the database terminated"),
+				new BoltConnectionReadTimeoutException("Read timed out"),
+				new BoltConnectionInitialisationTimeoutException("Connection initialisation timed out"),
+				new BoltTransientException("Transient"), new BoltConnectionAcquisitionException("No connection"),
+				new CompletionException(new BoltServiceUnavailableException("Connection refused")),
+				new ExecutionException(
+						new CompletionException(failure("Neo.TransientError.General.OutOfMemoryError"))));
+	}
+
+	@ParameterizedTest
+	@MethodSource
+	void retryableClientSideFailures(Throwable cause) {
+
+		var ex = Neo4jException.fromCause(cause);
+		assertThat((Throwable) ex).isExactlyInstanceOf(Neo4jTransientException.class)
+			.isInstanceOf(SQLTransientException.class);
+		assertThat(ex.getCause()).isNotInstanceOfAny(CompletionException.class, ExecutionException.class);
+	}
+
+	static Stream<Throwable> nonRetryableClientSideFailures() {
+		return Stream.of(new BoltClientException("Failed to parse server address"),
+				new BoltGqlErrorException("n/a", "22N01", "n/a", Map.of(), null), new IOException("Oops"),
+				new RuntimeException("Oops"),
+				new CompletionException(new BoltClientException("Failed to parse server address")));
+	}
+
+	@ParameterizedTest
+	@MethodSource
+	void nonRetryableClientSideFailures(Throwable cause) {
+
+		var ex = Neo4jException.fromCause(cause);
+		assertThat((Throwable) ex).isExactlyInstanceOf(Neo4jException.class)
+			.isNotInstanceOf(SQLTransientException.class);
+	}
+
+	@Test
+	void transientDiagnosticRecordShouldBeImmutable() {
+
+		var ex = Neo4jException.fromCause(failure("Neo.TransientError.Transaction.DeadlockDetected"));
+		assertThat((Throwable) ex).isInstanceOfSatisfying(GqlStatusObject.class, gqlStatusObject -> {
+			var dr = gqlStatusObject.diagnosticRecord();
+			assertThatExceptionOfType(UnsupportedOperationException.class).isThrownBy(() -> dr.put("c", "d"));
+		});
 	}
 
 }
