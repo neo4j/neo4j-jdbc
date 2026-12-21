@@ -21,6 +21,7 @@ package org.neo4j.jdbc;
 import java.io.IOException;
 import java.sql.SQLException;
 import java.sql.SQLTransientException;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
@@ -139,6 +140,20 @@ class Neo4jExceptionTests {
 		var ex = newException(withCause(cause));
 		assertThat((Throwable) ex).isExactlyInstanceOf(Neo4jException.class)
 			.isNotInstanceOf(SQLTransientException.class);
+	}
+
+	@Test
+	void diagnosticRecordShouldBeCopied() {
+
+		var diagnosticRecord = new HashMap<String, String>();
+		diagnosticRecord.put("a", "b");
+		var parameters = new Neo4jExceptionParameters("n/a", "50N42", null, diagnosticRecord, null, false);
+		var exception = new Neo4jException(parameters);
+		var transientException = new Neo4jTransientException(parameters);
+
+		diagnosticRecord.put("c", "d");
+		assertThat(exception.diagnosticRecord()).containsOnlyKeys("a");
+		assertThat(transientException.diagnosticRecord()).containsOnlyKeys("a");
 	}
 
 	@Test

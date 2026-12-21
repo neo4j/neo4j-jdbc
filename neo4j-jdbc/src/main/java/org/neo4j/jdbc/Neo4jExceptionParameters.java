@@ -178,13 +178,12 @@ record Neo4jExceptionParameters(String reason, String sqlState, Throwable cause,
 	}
 
 	/**
-	 * Returns the diagnostic record as hash map, so that it can be stored in a
-	 * serializable field.
-	 * @return the diagnostic record as hash map
+	 * Returns a copy of the diagnostic record as hash map, so that it can be stored in a
+	 * serializable field. The copy is always a new map, never the original.
+	 * @return a copy of the diagnostic record as hash map
 	 */
 	HashMap<String, String> diagnosticRecordAsHashMap() {
-		return (this.diagnosticRecord instanceof HashMap<String, String> hm) ? hm
-				: new HashMap<>(this.diagnosticRecord);
+		return new HashMap<>(this.diagnosticRecord);
 	}
 
 }
