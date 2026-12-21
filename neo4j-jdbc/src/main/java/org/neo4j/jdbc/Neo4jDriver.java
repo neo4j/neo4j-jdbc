@@ -49,6 +49,7 @@ import java.util.Properties;
 import java.util.ServiceLoader;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
@@ -71,7 +72,6 @@ import org.neo4j.bolt.connection.BoltProtocolVersion;
 import org.neo4j.bolt.connection.NotificationConfig;
 import org.neo4j.bolt.connection.SecurityPlan;
 import org.neo4j.bolt.connection.SecurityPlans;
-import org.neo4j.jdbc.Neo4jException.GQLError;
 import org.neo4j.jdbc.authn.spi.Authentication;
 import org.neo4j.jdbc.authn.spi.AuthenticationSupplierFactory;
 import org.neo4j.jdbc.authn.spi.CustomAuthentication;
@@ -87,8 +87,9 @@ import org.neo4j.jdbc.tracing.Neo4jTracer;
 import org.neo4j.jdbc.translator.spi.Translator;
 import org.neo4j.jdbc.translator.spi.TranslatorFactory;
 
-import static org.neo4j.jdbc.Neo4jException.withInternal;
-import static org.neo4j.jdbc.Neo4jException.withReason;
+import static org.neo4j.jdbc.Neo4jExceptionParameters.withCause;
+import static org.neo4j.jdbc.Neo4jExceptionParameters.withInternal;
+import static org.neo4j.jdbc.Neo4jExceptionParameters.withReason;
 
 /**
  * The main entry point for the Neo4j JDBC driver. There is usually little need to use
@@ -516,16 +517,23 @@ public final class Neo4jDriver implements Neo4jDriverExtensions {
 			}
 		});
 
-		var connection = new ConnectionImpl(targetUrl, finalAuthenticationSupplier,
-				authentication -> establishBoltConnection(driverConfig, userAgent, connectTimeoutMillis, securityPlan,
-						toAuthToken(authentication)),
-				getSqlTranslatorSupplier(enableSqlTranslation, driverConfig.rawConfig(), translatorFactoriesSupplier),
-				enableSqlTranslation, enableTranslationCaching, rewriteBatchedStatements, rewritePlaceholders,
-				bookmarkManager, this.transactionMetadata, driverConfig.relationshipSampleSize(), databaseName,
-				aborted -> {
-					var event = new ConnectionClosedEvent(targetUrl, aborted);
-					Events.notify(this.listeners, listener -> listener.onConnectionClosed(event));
-				}, connectionListeners);
+		ConnectionImpl connection;
+		try {
+			connection = new ConnectionImpl(targetUrl, finalAuthenticationSupplier,
+					authentication -> establishBoltConnection(driverConfig, userAgent, connectTimeoutMillis,
+							securityPlan, toAuthToken(authentication)),
+					getSqlTranslatorSupplier(enableSqlTranslation, driverConfig.rawConfig(),
+							translatorFactoriesSupplier),
+					enableSqlTranslation, enableTranslationCaching, rewriteBatchedStatements, rewritePlaceholders,
+					bookmarkManager, this.transactionMetadata, driverConfig.relationshipSampleSize(), databaseName,
+					aborted -> {
+						var event = new ConnectionClosedEvent(targetUrl, aborted);
+						Events.notify(this.listeners, listener -> listener.onConnectionClosed(event));
+					}, connectionListeners);
+		}
+		catch (UncheckedSQLException ex) {
+			throw ex.getCause();
+		}
 
 		Neo4jTracer currentTracer;
 		synchronized (this) {
@@ -628,12 +636,19 @@ public final class Neo4jDriver implements Neo4jDriverExtensions {
 					.orElseThrow(() -> new RuntimeException(
 							"Failed to load a connection provider supporting target %s".formatted(targetUri))));
 
-		return connectionProvider
-			.connect(targetUri, null, BoltAdapters.newAgent(ProductVersion.getValue()), userAgent, connectTimeoutMillis,
-					connectTimeoutMillis, securityPlan, authToken, MIN_BOLT_VERSION, NotificationConfig.defaultConfig(),
-					BoltConnectionObservations.NoopObservation.INSTANCE)
-			.toCompletableFuture()
-			.join();
+		try {
+			return connectionProvider
+				.connect(targetUri, null, BoltAdapters.newAgent(ProductVersion.getValue()), userAgent,
+						connectTimeoutMillis, connectTimeoutMillis, securityPlan, authToken, MIN_BOLT_VERSION,
+						NotificationConfig.defaultConfig(), BoltConnectionObservations.NoopObservation.INSTANCE)
+				.toCompletableFuture()
+				.join();
+		}
+		catch (CompletionException ex) {
+			var parameters = withCause(ex);
+			throw new UncheckedSQLException(parameters.isTransient() ? new Neo4jTransientException(parameters)
+					: new Neo4jException(parameters));
+		}
 	}
 
 	static String getDefaultUserAgent() {

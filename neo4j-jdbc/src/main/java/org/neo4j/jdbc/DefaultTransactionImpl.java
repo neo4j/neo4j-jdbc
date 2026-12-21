@@ -48,11 +48,14 @@ import org.neo4j.bolt.connection.message.Messages;
 import org.neo4j.bolt.connection.observation.ObservationProvider;
 import org.neo4j.bolt.connection.summary.PullSummary;
 import org.neo4j.bolt.connection.values.Value;
-import org.neo4j.jdbc.Neo4jException.GQLError;
 import org.neo4j.jdbc.authn.spi.Authentication;
 import org.neo4j.jdbc.internal.bolt.BoltAdapters;
 import org.neo4j.jdbc.values.Record;
 import org.neo4j.jdbc.values.Values;
+
+import static org.neo4j.jdbc.Neo4jExceptionParameters.withInternal;
+import static org.neo4j.jdbc.Neo4jExceptionParameters.withMessageAndCause;
+import static org.neo4j.jdbc.Neo4jExceptionParameters.withReason;
 
 final class DefaultTransactionImpl implements Neo4jTransaction {
 
@@ -160,7 +163,7 @@ final class DefaultTransactionImpl implements Neo4jTransaction {
 			.thenCompose(ignored -> handler.summaries())
 			.thenApply(DefaultTransactionImpl::asDiscardResponse)
 			.toCompletableFuture();
-		var response = execute(responsesFuture, timeout);
+		var response = execute(responsesFuture, timeout, commit);
 		if (!State.COMMITTED.equals(this.state)) {
 			this.state = commit ? State.COMMITTED : State.READY;
 		}
@@ -171,7 +174,7 @@ final class DefaultTransactionImpl implements Neo4jTransaction {
 	public PullResponse pull(RunResponse runResponse, long request) throws SQLException {
 		assertNoException();
 		if (!State.READY.equals(this.state)) {
-			throw new Neo4jException(Neo4jException.withReason(
+			throw new Neo4jException(withReason(
 					String.format("The requested action is not supported in %s transaction state", this.state)));
 		}
 		var handler = new BasicResponseHandler();
@@ -212,7 +215,7 @@ final class DefaultTransactionImpl implements Neo4jTransaction {
 				}
 			})
 			.toCompletableFuture();
-		execute(responsesFuture, 0);
+		execute(responsesFuture, 0, true);
 		this.openResults.clear();
 	}
 
@@ -259,6 +262,23 @@ final class DefaultTransactionImpl implements Neo4jTransaction {
 	}
 
 	private <T> T execute(CompletableFuture<T> future, int timeout) throws SQLException {
+		return execute(future, timeout, false);
+	}
+
+	/**
+	 * Waits for the given future and turns failures into SQL exceptions.
+	 * @param future the future to wait for
+	 * @param timeout the timeout in seconds, {@literal 0} or less waits forever
+	 * @param commits {@literal true} if the messages behind the future contain a
+	 * {@code COMMIT}
+	 * @param <T> the type of the result
+	 * @return the result of the future
+	 * @throws SQLException if the future fails. When the messages contain a
+	 * {@code COMMIT} and the failure isn't an answer from the server, the outcome of the
+	 * commit is unknown: this is reported as a non-retryable exception with
+	 * {@link GQLError#$08007}, because retrying might apply the transaction twice.
+	 */
+	private <T> T execute(CompletableFuture<T> future, int timeout, boolean commits) throws SQLException {
 		try {
 			return (timeout > 0) ? future.get(timeout, TimeUnit.SECONDS) : future.get();
 		}
@@ -269,7 +289,7 @@ final class DefaultTransactionImpl implements Neo4jTransaction {
 		catch (InterruptedException ex) {
 			Thread.currentThread().interrupt();
 			fail(new Neo4jException(GQLError.$25N02.withMessage("The transaction is no longer valid")));
-			throw new Neo4jException(Neo4jException.withInternal(ex, "The thread has been interrupted."));
+			throw new Neo4jException(withInternal(ex, "The thread has been interrupted."));
 		}
 		catch (ExecutionException ex) {
 			var cause = ex.getCause();
@@ -277,10 +297,24 @@ final class DefaultTransactionImpl implements Neo4jTransaction {
 				cause = ex;
 			}
 
-			var sqlException = new Neo4jException(
-					Neo4jException.withMessageAndCause("An error occurred while handling request", cause));
+			var parameters = withMessageAndCause("An error occurred while handling request", cause);
+			// The parameters carry the unwrapped cause, use the same for deciding
+			// whether the server answered and whether the connection is still usable
+			var serverAnswered = parameters.cause() instanceof BoltFailureException;
 
-			if (cause instanceof BoltFailureException) {
+			SQLException sqlException;
+			if (commits && !serverAnswered) {
+				sqlException = new Neo4jException(GQLError.$08007.causedBy(parameters.cause())
+					.withTemplatedMessage(parameters.cause().getMessage()));
+			}
+			else if (parameters.isTransient()) {
+				sqlException = new Neo4jTransientException(parameters);
+			}
+			else {
+				sqlException = new Neo4jException(parameters);
+			}
+
+			if (serverAnswered) {
 				fail(new Neo4jException(GQLError.$25N02.withMessage("The transaction is no longer valid")));
 			}
 			else {
@@ -305,7 +339,7 @@ final class DefaultTransactionImpl implements Neo4jTransaction {
 
 	private void assertRunnableState() throws SQLException {
 		if (!isRunnable()) {
-			throw new Neo4jException(Neo4jException.withReason(
+			throw new Neo4jException(withReason(
 					String.format("The requested action is not supported in %s transaction state", this.state)));
 		}
 	}

@@ -55,7 +55,6 @@ import java.util.logging.Logger;
 
 import org.neo4j.bolt.connection.SummaryCounters;
 import org.neo4j.cypherdsl.support.schema_name.SchemaNames;
-import org.neo4j.jdbc.Neo4jException.GQLError;
 import org.neo4j.jdbc.Neo4jTransaction.ResultSummary;
 import org.neo4j.jdbc.Neo4jTransaction.RunAndPullResponses;
 import org.neo4j.jdbc.events.Neo4jEvent;
@@ -67,8 +66,9 @@ import org.neo4j.jdbc.events.StatementListener.ExecutionStartedEvent.ExecutionMo
 import org.neo4j.jdbc.values.Record;
 import org.neo4j.jdbc.values.Values;
 
-import static org.neo4j.jdbc.Neo4jException.withCause;
-import static org.neo4j.jdbc.Neo4jException.withReason;
+import static org.neo4j.jdbc.Neo4jExceptionParameters.withCause;
+import static org.neo4j.jdbc.Neo4jExceptionParameters.withInternal;
+import static org.neo4j.jdbc.Neo4jExceptionParameters.withReason;
 
 non-sealed class StatementImpl implements Neo4jStatement {
 
@@ -474,7 +474,7 @@ non-sealed class StatementImpl implements Neo4jStatement {
 					entry.setValue(Values.value(buf.toString()));
 				}
 				catch (IOException ex) {
-					throw new Neo4jException(Neo4jException.withInternal(ex));
+					throw new Neo4jException(withInternal(ex));
 				}
 			}
 			else if (entry.getValue() instanceof InputStream inputStream) {

@@ -22,8 +22,6 @@ import java.sql.SQLException;
 import java.sql.SQLFeatureNotSupportedException;
 import java.util.Map;
 
-import org.neo4j.jdbc.Neo4jException.GQLError;
-
 /**
  * Will throw on anything modifying run and pull responses, default to no-op for
  * commiting, failing and rollback.

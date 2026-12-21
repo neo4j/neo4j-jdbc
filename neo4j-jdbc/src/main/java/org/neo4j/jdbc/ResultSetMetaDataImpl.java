@@ -24,7 +24,6 @@ import java.sql.Types;
 import java.util.List;
 import java.util.Objects;
 
-import org.neo4j.jdbc.Neo4jException.GQLError;
 import org.neo4j.jdbc.values.BooleanValue;
 import org.neo4j.jdbc.values.BytesValue;
 import org.neo4j.jdbc.values.DateTimeValue;
@@ -51,7 +50,7 @@ import org.neo4j.jdbc.values.UnsupportedType;
 import org.neo4j.jdbc.values.Value;
 import org.neo4j.jdbc.values.VectorValue;
 
-import static org.neo4j.jdbc.Neo4jException.withReason;
+import static org.neo4j.jdbc.Neo4jExceptionParameters.withReason;
 
 final class ResultSetMetaDataImpl implements ResultSetMetaData {
 

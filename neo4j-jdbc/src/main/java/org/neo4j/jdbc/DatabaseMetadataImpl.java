@@ -26,6 +26,7 @@ import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
 import java.sql.RowIdLifetime;
 import java.sql.SQLException;
+import java.sql.SQLTransientException;
 import java.sql.Types;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -66,7 +67,7 @@ import org.neo4j.jdbc.values.Type;
 import org.neo4j.jdbc.values.Value;
 import org.neo4j.jdbc.values.Values;
 
-import static org.neo4j.jdbc.Neo4jException.withReason;
+import static org.neo4j.jdbc.Neo4jExceptionParameters.withReason;
 
 /**
  * Internal implementation for providing Neo4j specific database metadata.
@@ -311,15 +312,22 @@ final class DatabaseMetadataImpl implements Neo4jDatabaseMetaData {
 		}, TreeMap::new));
 	}
 
-	boolean isApocAvailable() {
-		return this.apocAvailable.resolve();
+	boolean isApocAvailable() throws SQLException {
+		return this.apocAvailable.resolveThrowing(SQLException.class);
 	}
 
-	boolean isVirtualGraph() {
-		return this.isVirtualGraph.resolve();
+	boolean isVirtualGraph() throws SQLException {
+		return this.isVirtualGraph.resolveThrowing(SQLException.class);
 	}
 
-	private boolean isApocAvailable0() {
+	/**
+	 * Checks whether APOC is available. A transient failure is rethrown, so that the
+	 * result is not cached and the check is repeated on the next call.
+	 * @return {@literal true} if APOC is available
+	 * @throws SQLTransientException if the check failed in a way that might succeed when
+	 * retried
+	 */
+	private boolean isApocAvailable0() throws SQLTransientException {
 		try {
 			var response = doQueryForPullResponse(new Request(
 					"SHOW FUNCTIONS YIELD name WHERE name = 'apoc.version' RETURN count(*) >= 1 AS available",
@@ -327,12 +335,22 @@ final class DatabaseMetadataImpl implements Neo4jDatabaseMetaData {
 			var records = response.records();
 			return records.size() == 1 && records.get(0).get("available").asBoolean();
 		}
+		catch (SQLTransientException ex) {
+			throw ex;
+		}
 		catch (SQLException ex) {
 			return false;
 		}
 	}
 
-	private boolean isVirtualGraph0() {
+	/**
+	 * Checks whether the database is a virtual graph. A transient failure is rethrown, so
+	 * that the result is not cached and the check is repeated on the next call.
+	 * @return {@literal true} if the database is a virtual graph
+	 * @throws SQLTransientException if the check failed in a way that might succeed when
+	 * retried
+	 */
+	private boolean isVirtualGraph0() throws SQLTransientException {
 		try {
 			// At some point in some future, this will be a database information, but as
 			// of May / June 2026,
@@ -344,6 +362,9 @@ final class DatabaseMetadataImpl implements Neo4jDatabaseMetaData {
 					RETURN value AS enabled""", Map.of()));
 			var records = response.records();
 			return records.size() == 1 && records.get(0).get("enabled").asBoolean();
+		}
+		catch (SQLTransientException ex) {
+			throw ex;
 		}
 		catch (SQLException ex) {
 			return false;
@@ -1131,7 +1152,7 @@ final class DatabaseMetadataImpl implements Neo4jDatabaseMetaData {
 	}
 
 	private List<Record> getVirtualGraphColumns(FormattedSearchPattern tableNamePattern,
-			FormattedSearchPattern columnNamePattern) {
+			FormattedSearchPattern columnNamePattern) throws SQLException {
 
 		if (!isVirtualGraph()) {
 			return List.of();
@@ -1212,26 +1233,24 @@ final class DatabaseMetadataImpl implements Neo4jDatabaseMetaData {
 		var tableNamePattern = FormattedSearchPattern.of(key.tableNamePattern);
 		var types = key.types();
 
-		if (isVirtualGraph()) {
-			var vgSchema = this.virtualGraphSchema.resolve();
-			var selected = vgSchema.keySet()
-				.stream()
-				.filter(table -> tableNamePattern.matches(table.TABLE_NAME)
-						&& (types == null || Arrays.stream(types).anyMatch(type -> type.equals(table.TABLE_TYPE))))
-				.toList();
-			try {
+		try {
+			if (isVirtualGraph()) {
+				var vgSchema = this.virtualGraphSchema.resolve();
+				var selected = vgSchema.keySet()
+					.stream()
+					.filter(table -> tableNamePattern.matches(table.TABLE_NAME)
+							&& (types == null || Arrays.stream(types).anyMatch(type -> type.equals(table.TABLE_TYPE))))
+					.toList();
 				return GetTablesCacheValue.of(selected);
 			}
-			catch (SQLException ex) {
-				throw new UncheckedSQLException(ex);
+
+			var request = getRequest(isApocAvailable() ? "getTablesApoc" : "getTablesFallback", "name",
+					tableNamePattern, "sampleSize", this.relationshipSampleSize, "types", types, "views",
+					this.views.keySet());
+
+			try (var resultSet = doQueryForResultSet(request)) {
+				return GetTablesCacheValue.of(resultSet);
 			}
-		}
-
-		var request = getRequest(isApocAvailable() ? "getTablesApoc" : "getTablesFallback", "name", tableNamePattern,
-				"sampleSize", this.relationshipSampleSize, "types", types, "views", this.views.keySet());
-
-		try (var resultSet = doQueryForResultSet(request)) {
-			return GetTablesCacheValue.of(resultSet);
 		}
 		catch (SQLException ex) {
 			throw new UncheckedSQLException(ex);

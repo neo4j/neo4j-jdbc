@@ -18,8 +18,11 @@
  */
 package org.neo4j.jdbc;
 
+import java.io.IOException;
+import java.net.ServerSocket;
 import java.sql.DatabaseMetaData;
 import java.sql.SQLException;
+import java.sql.SQLTransientException;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -55,6 +58,21 @@ class Neo4jDriverTests {
 	@Test
 	void driverMustNotMarkItselfAsJDBCCompliant() {
 		assertThat(new Neo4jDriver().jdbcCompliant()).isFalse();
+	}
+
+	@Test
+	void unreachableServerShouldResultInTransientException() throws IOException {
+
+		int port;
+		try (var serverSocket = new ServerSocket(0)) {
+			port = serverSocket.getLocalPort();
+		}
+
+		var properties = new Properties();
+		properties.put("timeout", "500");
+		var driver = new Neo4jDriver();
+		assertThatExceptionOfType(SQLTransientException.class)
+			.isThrownBy(() -> driver.connect("jdbc:neo4j://localhost:%d".formatted(port), properties));
 	}
 
 	@Test

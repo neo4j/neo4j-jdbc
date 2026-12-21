@@ -33,7 +33,6 @@ import java.util.stream.Collectors;
 import java.util.stream.DoubleStream;
 import java.util.stream.LongStream;
 
-import org.neo4j.jdbc.Neo4jException.GQLError;
 import org.neo4j.jdbc.Neo4jTransaction.PullResponse;
 import org.neo4j.jdbc.Neo4jTransaction.RunResponse;
 import org.neo4j.jdbc.values.Record;
@@ -42,7 +41,7 @@ import org.neo4j.jdbc.values.Value;
 import org.neo4j.jdbc.values.Values;
 import org.neo4j.jdbc.values.Vector;
 
-import static org.neo4j.jdbc.Neo4jException.withReason;
+import static org.neo4j.jdbc.Neo4jExceptionParameters.withReason;
 
 /**
  * Array implementation working on a list of {@link Value values}. Byte array has a

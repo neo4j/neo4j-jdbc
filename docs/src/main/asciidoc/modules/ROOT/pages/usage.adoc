@@ -87,3 +87,59 @@ try (
     }
 }
 ----
+
+[#error-handling]
+== Error handling and retries
+
+All errors are reported as `java.sql.SQLException`.
+Errors that originate from the server carry the GQL status code of the server as SQL state.
+
+Some failures are transient: if the failed operation is retried, it might succeed.
+The Neo4j JDBC Driver reports these failures as `java.sql.SQLTransientException`, a subclass of `SQLException`.
+These are the same scenarios in which the Neo4j Java Driver raises a `RetryableException` and retries transaction functions:
+
+* The server reports an error in the `Neo.TransientError` classification, such as a deadlock, a lock acquisition timeout, or an unavailable database.
+  `Neo.TransientError.Transaction.Terminated` and `Neo.TransientError.Transaction.LockClientStopped` are not retryable.
+* The server reports `Neo.ClientError.Security.AuthorizationExpired`.
+* The server cannot be reached or the connection to the server is lost, including connect and read timeouts, unless that happens while waiting for the outcome of a commit (see below).
+  This applies to Bolt connections (`jdbc:neo4j://`).
+  When connecting through the Query API (`jdbc:neo4j:http://` or `jdbc:neo4j:https://`), a refused connection is reported as a plain, non-transient `SQLException`.
+
+The driver itself does not retry.
+After a transient failure, the current transaction is failed: roll it back, or simply close the connection, which rolls back any open transaction.
+If the connection to the server is lost, the connection itself is no longer usable and must be closed.
+Retry the whole unit of work, for example with a new connection from your connection pool.
+Retry libraries such as https://resilience4j.readme.io[resilience4j] can be configured to retry on this exception type.
+
+If the connection is lost or times out while the driver waits for the answer to a commit, the server might have committed the transaction anyway.
+Unlike the Neo4j Java Driver, the Neo4j JDBC Driver does not report this case as transient.
+It throws a plain, non-retryable `SQLException` with the SQL state `08007` (transaction resolution unknown) instead, carrying the original failure as its cause.
+Retrying blindly might apply the transaction twice: check whether the changes are in the database before you repeat them.
+
+TIP: Make the units of work that you retry idempotent, so that running them twice has the same effect as running them once.
+Use `MERGE` instead of `CREATE`, and set values instead of incrementing them.
+
+[source,java]
+.Retrying an idempotent unit of work on transient failures
+----
+for (int attempt = 1; ; ++attempt) {
+    try (var con = dataSource.getConnection()) { // <.>
+        con.setAutoCommit(false);
+        try (var stmt = con.prepareStatement("MERGE (p:Person {id: $1}) SET p.name = $2")) { // <.>
+            stmt.setString(1, "4711");
+            stmt.setString(2, "Jane");
+            stmt.executeUpdate();
+        }
+        con.commit();
+        break;
+    }
+    catch (SQLTransientException ex) { // <.>
+        if (attempt >= 3) {
+            throw ex;
+        }
+    }
+}
+----
+<.> Each attempt uses a new connection; closing it rolls back a failed transaction.
+<.> `MERGE` with `SET` has the same effect when it runs twice.
+<.> Only transient failures are retried; every other `SQLException`, including an unknown commit outcome (`08007`), is passed on.

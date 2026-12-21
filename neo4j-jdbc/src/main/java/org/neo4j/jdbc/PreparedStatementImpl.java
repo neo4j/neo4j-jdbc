@@ -77,14 +77,13 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
-import org.neo4j.jdbc.Neo4jException.GQLError;
 import org.neo4j.jdbc.values.Type;
 import org.neo4j.jdbc.values.Value;
 import org.neo4j.jdbc.values.ValueException;
 import org.neo4j.jdbc.values.Values;
 
-import static org.neo4j.jdbc.Neo4jException.withInternal;
-import static org.neo4j.jdbc.Neo4jException.withReason;
+import static org.neo4j.jdbc.Neo4jExceptionParameters.withInternal;
+import static org.neo4j.jdbc.Neo4jExceptionParameters.withReason;
 
 sealed class PreparedStatementImpl extends StatementImpl implements Neo4jPreparedStatement
 		permits CallableStatementImpl {

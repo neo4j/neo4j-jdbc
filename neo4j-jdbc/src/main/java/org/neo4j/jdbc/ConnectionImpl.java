@@ -72,7 +72,6 @@ import org.neo4j.bolt.connection.exception.BoltConnectionReadTimeoutException;
 import org.neo4j.bolt.connection.exception.BoltFailureException;
 import org.neo4j.bolt.connection.message.Messages;
 import org.neo4j.bolt.connection.observation.ObservationProvider;
-import org.neo4j.jdbc.Neo4jException.GQLError;
 import org.neo4j.jdbc.Neo4jTransaction.State;
 import org.neo4j.jdbc.authn.spi.Authentication;
 import org.neo4j.jdbc.events.ConnectionListener;
@@ -85,9 +84,9 @@ import org.neo4j.jdbc.translator.spi.Cache;
 import org.neo4j.jdbc.translator.spi.Translator;
 import org.neo4j.jdbc.values.Type;
 
-import static org.neo4j.jdbc.Neo4jException.withCause;
-import static org.neo4j.jdbc.Neo4jException.withInternal;
-import static org.neo4j.jdbc.Neo4jException.withReason;
+import static org.neo4j.jdbc.Neo4jExceptionParameters.withCause;
+import static org.neo4j.jdbc.Neo4jExceptionParameters.withInternal;
+import static org.neo4j.jdbc.Neo4jExceptionParameters.withReason;
 
 /**
  * A Neo4j specific implementation of {@link Connection}.
@@ -674,11 +673,13 @@ final class ConnectionImpl implements Neo4jConnection {
 			throw new Neo4jException(withInternal(ex, "The thread has been interrupted."));
 		}
 		catch (ExecutionException ex) {
-			var cause = Optional.ofNullable(ex.getCause()).orElse(ex);
-			if (!(cause instanceof BoltFailureException)) {
+			var parameters = withCause(Optional.ofNullable(ex.getCause()).orElse(ex));
+			// The parameters carry the unwrapped cause
+			if (!(parameters.cause() instanceof BoltFailureException)) {
 				this.fatalException = new Neo4jException(
 						GQLError.$08000.withMessage("The connection is no longer valid"));
-				handleFatalException(this.fatalException, new Neo4jException(withCause(cause)));
+				handleFatalException(this.fatalException, parameters.isTransient()
+						? new Neo4jTransientException(parameters) : new Neo4jException(parameters));
 			}
 			return false;
 		}
@@ -923,9 +924,9 @@ final class ConnectionImpl implements Neo4jConnection {
 	 */
 	Neo4jTransaction newMetadataTransaction(Map<String, Object> additionalTransactionMetadata) throws SQLException {
 		var combinedTransactionMetadata = getCombinedTransactionMetadata(additionalTransactionMetadata);
-		return new DefaultTransactionImpl(this.boltConnectionForMetaData.resolve(), this.bookmarkManager,
-				combinedTransactionMetadata, this::handleFatalException, this.metaDataResetNeeded.getAndSet(false),
-				this.autoCommit, getAccessMode(), null, this.databaseName,
+		return new DefaultTransactionImpl(this.boltConnectionForMetaData.resolveThrowing(SQLException.class),
+				this.bookmarkManager, combinedTransactionMetadata, this::handleFatalException,
+				this.metaDataResetNeeded.getAndSet(false), this.autoCommit, getAccessMode(), null, this.databaseName,
 				state -> this.metaDataResetNeeded.compareAndSet(false,
 						EnumSet.of(State.FAILED, State.OPEN_FAILED).contains(state)),
 				this.authenticationManager.getOrRefresh(), () -> this.observationProvider);

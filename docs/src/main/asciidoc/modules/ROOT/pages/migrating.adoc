@@ -34,6 +34,7 @@ The following configuration properties are *not* supported and have no replaceme
 * `max.transaction.retry.time` (this driver has no built-in retry mechanism)
 
 As with any persistent database connection you want to cater for failed transactions.
+Failures that the Java Driver would retry are reported as `java.sql.SQLTransientException` (see xref:usage.adoc#error-handling[Error handling and retries]).
 We made good experience with https://resilience4j.readme.io[resilience4j] which fits in well with common Java frameworks, such as Spring Boot.
 
 The following properties can be achieved with standardized JDBC settings:

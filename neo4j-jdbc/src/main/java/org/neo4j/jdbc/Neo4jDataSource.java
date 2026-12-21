@@ -33,6 +33,8 @@ import javax.sql.DataSource;
 
 import org.neo4j.jdbc.tracing.Neo4jTracer;
 
+import static org.neo4j.jdbc.Neo4jExceptionParameters.withReason;
+
 /**
  * A Neo4j implementation of a {@link DataSource}. It may be referred to for use with
  * {@link #unwrap(Class)} to access specific Neo4j functionality.
@@ -261,7 +263,7 @@ public final class Neo4jDataSource implements Neo4jDataSourceExtensions {
 			return iface.cast(this);
 		}
 		else {
-			throw new Neo4jException(Neo4jException.withReason("This object does not implement the given interface"));
+			throw new Neo4jException(withReason("This object does not implement the given interface"));
 		}
 	}
 

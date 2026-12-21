@@ -20,9 +20,12 @@ package org.neo4j.jdbc;
 
 import java.sql.SQLException;
 import java.sql.SQLTimeoutException;
+import java.sql.SQLTransientException;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
@@ -42,7 +45,10 @@ import org.neo4j.bolt.connection.AuthTokens;
 import org.neo4j.bolt.connection.BoltConnection;
 import org.neo4j.bolt.connection.ResponseHandler;
 import org.neo4j.bolt.connection.TransactionType;
+import org.neo4j.bolt.connection.exception.BoltConnectionReadTimeoutException;
 import org.neo4j.bolt.connection.exception.BoltException;
+import org.neo4j.bolt.connection.exception.BoltFailureException;
+import org.neo4j.bolt.connection.exception.BoltServiceUnavailableException;
 import org.neo4j.bolt.connection.message.BeginMessage;
 import org.neo4j.bolt.connection.message.CommitMessage;
 import org.neo4j.bolt.connection.message.DiscardMessage;
@@ -687,6 +693,96 @@ class DefaultTransactionImplTests {
 	}
 
 	@ParameterizedTest
+	@MethodSource("getNetworkTransactionMethodRunners")
+	void shouldThrowTransientExceptionOnRetryableServerFailure(TransactionMethodRunner runner) {
+		var boltConnection = mockBoltConnection();
+		var fatalExceptionHandler = mock(DefaultTransactionImpl.FatalExceptionHandler.class);
+		var failure = new BoltFailureException("Neo.TransientError.Transaction.DeadlockDetected", "Deadlock", "50N42",
+				"general processing exception", Map.of(), null);
+		given(boltConnection.writeAndFlush(any(), anyList(), any()))
+			.willReturn(CompletableFuture.failedFuture(failure));
+
+		this.transaction = new DefaultTransactionImpl(boltConnection, null, null, fatalExceptionHandler, true, true,
+				AccessMode.WRITE, null, "aBeautifulDatabase", state -> {
+				}, Authentication.usernameAndPassword("foo", "bar"),
+				() -> BoltConnectionObservations.NoopBoltObservationProvider.INSTANCE);
+
+		assertThatThrownBy(() -> runner.run(this.transaction)).isInstanceOf(SQLTransientException.class)
+			.hasCause(failure);
+		assertThat(this.transaction.getState()).isEqualTo(Neo4jTransaction.State.FAILED);
+		assertThat(this.transaction.isRunnable()).isFalse();
+		then(fatalExceptionHandler).shouldHaveNoInteractions();
+	}
+
+	@ParameterizedTest
+	@MethodSource("getNetworkTransactionMethodRunners")
+	void shouldNotTreatNestedServerFailureAsFatal(TransactionMethodRunner runner) {
+		var boltConnection = mockBoltConnection();
+		var fatalExceptionHandler = mock(DefaultTransactionImpl.FatalExceptionHandler.class);
+		var failure = new BoltFailureException("Neo.TransientError.Transaction.DeadlockDetected", "Deadlock", "50N42",
+				"general processing exception", Map.of(), null);
+		// CompletableFuture#get strips one completion exception, so wrap it twice
+		given(boltConnection.writeAndFlush(any(), anyList(), any()))
+			.willReturn(CompletableFuture.failedFuture(new CompletionException(new CompletionException(failure))));
+
+		this.transaction = new DefaultTransactionImpl(boltConnection, null, null, fatalExceptionHandler, true, true,
+				AccessMode.WRITE, null, "aBeautifulDatabase", state -> {
+				}, Authentication.usernameAndPassword("foo", "bar"),
+				() -> BoltConnectionObservations.NoopBoltObservationProvider.INSTANCE);
+
+		assertThatThrownBy(() -> runner.run(this.transaction)).isInstanceOf(SQLTransientException.class)
+			.hasCause(failure);
+		assertThat(this.transaction.getState()).isEqualTo(Neo4jTransaction.State.FAILED);
+		then(fatalExceptionHandler).shouldHaveNoInteractions();
+	}
+
+	@ParameterizedTest
+	@MethodSource("getCommittingNetworkTransactionMethodRunners")
+	void shouldReportUnknownCommitOutcomeAsNonRetryable(TransactionMethodRunner runner) {
+		var boltConnection = mockBoltConnection();
+		var fatalExceptionHandler = mock(DefaultTransactionImpl.FatalExceptionHandler.class);
+		var failure = new BoltConnectionReadTimeoutException("Read timed out");
+		given(boltConnection.writeAndFlush(any(), anyList(), any()))
+			.willReturn(CompletableFuture.failedFuture(failure));
+
+		this.transaction = new DefaultTransactionImpl(boltConnection, null, null, fatalExceptionHandler, true, true,
+				AccessMode.WRITE, null, "aBeautifulDatabase", state -> {
+				}, Authentication.usernameAndPassword("foo", "bar"),
+				() -> BoltConnectionObservations.NoopBoltObservationProvider.INSTANCE);
+
+		assertThatThrownBy(() -> runner.run(this.transaction)).isExactlyInstanceOf(Neo4jException.class)
+			.isNotInstanceOf(SQLTransientException.class)
+			.hasCause(failure)
+			.hasMessageStartingWith("connection exception - Transaction resolution unknown")
+			.extracting(ex -> ((SQLException) ex).getSQLState())
+			.isEqualTo("08007");
+		assertThat(this.transaction.getState()).isEqualTo(Neo4jTransaction.State.FAILED);
+		then(fatalExceptionHandler).should()
+			.handle(any(SQLException.class), ArgumentMatchers.argThat(ex -> "08007".equals(ex.getSQLState())));
+	}
+
+	@ParameterizedTest
+	@MethodSource("getNonCommittingNetworkTransactionMethodRunners")
+	void shouldThrowTransientExceptionAndNotifyExceptionHandlerOnServiceUnavailable(TransactionMethodRunner runner) {
+		var boltConnection = mockBoltConnection();
+		var fatalExceptionHandler = mock(DefaultTransactionImpl.FatalExceptionHandler.class);
+		var failure = new BoltServiceUnavailableException("Connection to the database terminated");
+		given(boltConnection.writeAndFlush(any(), anyList(), any()))
+			.willReturn(CompletableFuture.failedFuture(failure));
+
+		this.transaction = new DefaultTransactionImpl(boltConnection, null, null, fatalExceptionHandler, true, true,
+				AccessMode.WRITE, null, "aBeautifulDatabase", state -> {
+				}, Authentication.usernameAndPassword("foo", "bar"),
+				() -> BoltConnectionObservations.NoopBoltObservationProvider.INSTANCE);
+
+		assertThatThrownBy(() -> runner.run(this.transaction)).isInstanceOf(SQLTransientException.class)
+			.hasCause(failure);
+		assertThat(this.transaction.getState()).isEqualTo(Neo4jTransaction.State.FAILED);
+		then(fatalExceptionHandler).should()
+			.handle(any(SQLException.class), ArgumentMatchers.isA(SQLTransientException.class));
+	}
+
+	@ParameterizedTest
 	@ValueSource(booleans = { true, false })
 	void shouldDiscardOpenCursorsOnClose(boolean commit) throws SQLException {
 		var boltConnection = mockBoltConnection();
@@ -782,6 +878,22 @@ class DefaultTransactionImplTests {
 						Collections.emptyMap(), -1, false)),
 				Arguments.of((TransactionMethodRunner) Neo4jTransaction::commit),
 				Arguments.of((TransactionMethodRunner) Neo4jTransaction::rollback));
+	}
+
+	static Stream<Arguments> getNonCommittingNetworkTransactionMethodRunners() {
+		return Stream.of(
+				Arguments.of((TransactionMethodRunner) transaction -> transaction.runAndPull("query",
+						Collections.emptyMap(), -1, 0)),
+				Arguments.of((TransactionMethodRunner) transaction -> transaction.runAndDiscard("query",
+						Collections.emptyMap(), -1, false)),
+				Arguments.of((TransactionMethodRunner) Neo4jTransaction::rollback));
+	}
+
+	static Stream<Arguments> getCommittingNetworkTransactionMethodRunners() {
+		return Stream.of(
+				Arguments.of((TransactionMethodRunner) transaction -> transaction.runAndDiscard("query",
+						Collections.emptyMap(), -1, true)),
+				Arguments.of((TransactionMethodRunner) Neo4jTransaction::commit));
 	}
 
 	private static List<Message> messageTypeMatcher(List<Class<? extends Message>> messageTypes) {
