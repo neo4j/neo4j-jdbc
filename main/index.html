@@ -528,7 +528,7 @@ table.CodeRay td.code{padding:0 0 0 .75em}
 <div id="header">
 <h1>Neo4j JDBC Driver</h1>
 <div class="details">
-<span id="revdate">2026-12-21T09:32:45Z</span>
+<span id="revdate">2026-12-21T16:02:40Z</span>
 </div>
 <div id="toc" class="toc2">
 <div id="toctitle">Table of Contents</div>
@@ -3899,15 +3899,15 @@ This being said, the <code>DISCTINCT</code> clause is of limited use with the as
 <pre class="CodeRay highlight"><code data-lang="sql"><span class="class">SELECT</span>
     coalesce(<span class="integer">1</span>, <span class="integer">2</span>),
     coalesce(<span class="integer">1</span>, <span class="integer">2</span>, <span class="integer">3</span>),
-    nvl(<span class="integer">1</span>, <span class="integer">2</span>),
+    nvl(<span class="integer">2</span>, <span class="integer">3</span>),
     <span class="predefined">cast</span>(<span class="string"><span class="delimiter">'</span><span class="content">1</span><span class="delimiter">'</span></span> <span class="keyword">as</span> <span class="predefined-type">boolean</span>),
     <span class="predefined">cast</span>(<span class="integer">1</span> <span class="keyword">as</span> <span class="predefined-type">float</span>),
-    <span class="predefined">cast</span>(<span class="integer">1</span> <span class="keyword">as</span> <span class="predefined-type">double</span> precision),
-    <span class="predefined">cast</span>(<span class="integer">1</span> <span class="keyword">as</span> real),
+    <span class="predefined">cast</span>(<span class="integer">2</span> <span class="keyword">as</span> <span class="predefined-type">double</span> precision),
+    <span class="predefined">cast</span>(<span class="integer">3</span> <span class="keyword">as</span> real),
     <span class="predefined">cast</span>(<span class="integer">1</span> <span class="keyword">as</span> <span class="predefined-type">tinyint</span>),
-    <span class="predefined">cast</span>(<span class="integer">1</span> <span class="keyword">as</span> <span class="predefined-type">smallint</span>),
-    <span class="predefined">cast</span>(<span class="integer">1</span> <span class="keyword">as</span> <span class="predefined-type">int</span>),
-    <span class="predefined">cast</span>(<span class="integer">1</span> <span class="keyword">as</span> <span class="predefined-type">bigint</span>)</code></pre>
+    <span class="predefined">cast</span>(<span class="integer">2</span> <span class="keyword">as</span> <span class="predefined-type">smallint</span>),
+    <span class="predefined">cast</span>(<span class="integer">3</span> <span class="keyword">as</span> <span class="predefined-type">int</span>),
+    <span class="predefined">cast</span>(<span class="integer">4</span> <span class="keyword">as</span> <span class="predefined-type">bigint</span>)</code></pre>
 </div>
 </div>
 <div class="paragraph">
@@ -3918,15 +3918,354 @@ This being said, the <code>DISCTINCT</code> clause is of limited use with the as
 <pre class="CodeRay highlight"><code data-lang="cypher">RETURN
     coalesce(1, 2),
     coalesce(1, 2, 3),
-    coalesce(1, 2),
+    coalesce(2, 3),
     toBoolean('1'),
     toFloat(1),
-    toFloat(1),
-    toFloat(1),
+    toFloat(2),
+    toFloat(3),
     toInteger(1),
-    toInteger(1),
-    toInteger(1),
-    toInteger(1)</code></pre>
+    toInteger(2),
+    toInteger(3),
+    toInteger(4)</code></pre>
+</div>
+</div>
+</div>
+<div class="sect5">
+<h6 id="_temporal_functions">Temporal functions</h6>
+<div class="paragraph">
+<p>The SQL functions returning the current date and time</p>
+</div>
+<div id="e8_0" class="listingblock">
+<div class="content">
+<pre class="CodeRay highlight"><code data-lang="sql"><span class="class">SELECT</span>
+    current_date,
+    current_time,
+    current_timestamp,
+    <span class="predefined">now</span>() <span class="keyword">AS</span> <span class="predefined">now</span></code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>are translated into the corresponding <a href="https://neo4j.com/docs/cypher-manual/current/functions/temporal/">temporal functions</a>.
+As defined by the SQL standard, both <code>current_time</code> and <code>current_timestamp</code> create values with time zone:</p>
+</div>
+<div id="e8_0_expected" class="listingblock">
+<div class="content">
+<pre class="CodeRay highlight"><code data-lang="cypher">RETURN
+    date(),
+    time(),
+    datetime(),
+    datetime() AS now</code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>SQL temporal literals</p>
+</div>
+<div id="e8_1" class="listingblock">
+<div class="content">
+<pre class="CodeRay highlight"><code data-lang="sql"><span class="class">SELECT</span>
+    <span class="predefined-type">DATE</span> <span class="string"><span class="delimiter">'</span><span class="content">2024-01-02</span><span class="delimiter">'</span></span>,
+    <span class="predefined-type">TIME</span> <span class="string"><span class="delimiter">'</span><span class="content">12:13:14</span><span class="delimiter">'</span></span>,
+    <span class="predefined-type">TIMESTAMP</span> <span class="string"><span class="delimiter">'</span><span class="content">2024-01-02 12:13:14</span><span class="delimiter">'</span></span>,
+    <span class="predefined-type">TIMESTAMP</span> WITH <span class="predefined-type">TIME</span> ZONE <span class="string"><span class="delimiter">'</span><span class="content">2024-01-02 12:13:14+01:00</span><span class="delimiter">'</span></span>,
+    <span class="predefined-type">TIME</span> WITH <span class="predefined-type">TIME</span> ZONE <span class="string"><span class="delimiter">'</span><span class="content">12:13:14+01:00</span><span class="delimiter">'</span></span></code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>will be translated into calls of the temporal functions with an ISO 8601 formatted string:</p>
+</div>
+<div id="e8_1_expected" class="listingblock">
+<div class="content">
+<pre class="CodeRay highlight"><code data-lang="cypher">RETURN
+    date('2024-01-02'),
+    localtime('12:13:14'),
+    localdatetime('2024-01-02T12:13:14'),
+    datetime('2024-01-02T12:13:14+01:00'),
+    time('12:13:14+01:00')</code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>Casting to a temporal type</p>
+</div>
+<div id="e8_2" class="listingblock">
+<div class="content">
+<pre class="CodeRay highlight"><code data-lang="sql"><span class="class">SELECT</span>
+    <span class="predefined">cast</span>(<span class="string"><span class="delimiter">'</span><span class="content">2024-01-02</span><span class="delimiter">'</span></span> <span class="keyword">as</span> <span class="predefined-type">date</span>),
+    <span class="predefined">cast</span>(<span class="string"><span class="delimiter">'</span><span class="content">12:13:14</span><span class="delimiter">'</span></span> <span class="keyword">as</span> <span class="predefined-type">time</span>),
+    <span class="predefined">cast</span>(<span class="string"><span class="delimiter">'</span><span class="content">2024-01-02T12:13:14</span><span class="delimiter">'</span></span> <span class="keyword">as</span> <span class="predefined-type">timestamp</span>),
+    <span class="predefined">cast</span>(<span class="string"><span class="delimiter">'</span><span class="content">2024-01-02T12:13:14+01:00</span><span class="delimiter">'</span></span> <span class="keyword">as</span> <span class="predefined-type">timestamp</span> with <span class="predefined-type">time</span> zone),
+    <span class="predefined">cast</span>(<span class="string"><span class="delimiter">'</span><span class="content">12:13:14+01:00</span><span class="delimiter">'</span></span> <span class="keyword">as</span> <span class="predefined-type">time</span> with <span class="predefined-type">time</span> zone)</code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>uses the same functions, so the casted value must be either a string in a format Neo4j understands or another temporal value:</p>
+</div>
+<div id="e8_2_expected" class="listingblock">
+<div class="content">
+<pre class="CodeRay highlight"><code data-lang="cypher">RETURN
+    date('2024-01-02'),
+    localtime('12:13:14'),
+    localdatetime('2024-01-02T12:13:14'),
+    datetime('2024-01-02T12:13:14+01:00'),
+    time('12:13:14+01:00')</code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>The fields of a temporal value can be extracted, either with <code>EXTRACT</code> or with the dedicated functions such as <code>year()</code>:</p>
+</div>
+<div id="e8_3" class="listingblock">
+<div class="content">
+<pre class="CodeRay highlight"><code data-lang="sql"><span class="class">SELECT</span>
+    extract(<span class="predefined-type">year</span> <span class="keyword">FROM</span> e.ts),
+    <span class="predefined-type">year</span>(e.ts) <span class="keyword">AS</span> y,
+    extract(quarter <span class="keyword">FROM</span> e.ts),
+    extract(month <span class="keyword">FROM</span> e.ts),
+    month(e.ts) <span class="keyword">AS</span> m,
+    extract(week <span class="keyword">FROM</span> e.ts),
+    extract(day <span class="keyword">FROM</span> e.ts),
+    day(e.ts) <span class="keyword">AS</span> d,
+    extract(day_of_year <span class="keyword">FROM</span> e.ts),
+    extract(iso_day_of_week <span class="keyword">FROM</span> e.ts),
+    extract(day_of_week <span class="keyword">FROM</span> e.ts),
+    extract(hour <span class="keyword">FROM</span> e.ts),
+    extract(minute <span class="keyword">FROM</span> e.ts),
+    extract(second <span class="keyword">FROM</span> e.ts),
+    extract(millisecond <span class="keyword">FROM</span> e.ts),
+    extract(microsecond <span class="keyword">FROM</span> e.ts),
+    extract(nanosecond <span class="keyword">FROM</span> e.ts),
+    extract(decade <span class="keyword">FROM</span> e.ts),
+    extract(epoch <span class="keyword">FROM</span> e.ts),
+    extract(timezone <span class="keyword">FROM</span> e.ts),
+    extract(timezone_hour <span class="keyword">FROM</span> e.ts),
+    extract(timezone_minute <span class="keyword">FROM</span> e.ts)
+<span class="keyword">FROM</span> Events e</code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>They are translated into <a href="https://neo4j.com/docs/cypher-manual/current/values-and-types/temporal/#cypher-temporal-accessing-components-temporal-instants">accessing the components of temporal instants</a>.
+SQL counts the days of the week from Sunday (1) to Saturday (7), Neo4j from Monday (1) to Sunday (7), the translation accounts for that.
+The decade is computed from the year. <code>CENTURY</code> and <code>MILLENNIUM</code> are not supported.</p>
+</div>
+<div id="e8_3_expected" class="listingblock">
+<div class="content">
+<pre class="CodeRay highlight"><code data-lang="cypher">MATCH (e:Events)
+RETURN
+    e.ts.year,
+    e.ts.year AS y,
+    e.ts.quarter,
+    e.ts.month,
+    e.ts.month AS m,
+    e.ts.week,
+    e.ts.day,
+    e.ts.day AS d,
+    e.ts.ordinalDay,
+    e.ts.dayOfWeek,
+    ((e.ts.dayOfWeek % 7) + 1),
+    e.ts.hour,
+    e.ts.minute,
+    e.ts.second,
+    e.ts.millisecond,
+    e.ts.microsecond,
+    e.ts.nanosecond,
+    (e.ts.year / 10),
+    (duration.inSeconds(datetime('1970-01-01T00:00:00Z'), e.ts).seconds + (duration.inSeconds(datetime('1970-01-01T00:00:00Z'), e.ts).nanosecondsOfSecond / 1.0E9)),
+    e.ts.offsetSeconds,
+    (e.ts.offsetSeconds / 3600),
+    ((e.ts.offsetSeconds % 3600) / 60)</code></pre>
+</div>
+</div>
+</div>
+<div class="sect5">
+<h6 id="_formatting_and_parsing_temporal_values">Formatting and parsing temporal values</h6>
+<div class="paragraph">
+<p><code>TO_CHAR</code> with a datetime format model, <code>TO_DATE</code> and <code>TO_TIMESTAMP</code></p>
+</div>
+<div id="e8_4" class="listingblock">
+<div class="content">
+<pre class="CodeRay highlight"><code data-lang="sql"><span class="class">SELECT</span>
+    to_char(e.ts, <span class="string"><span class="delimiter">'</span><span class="content">YYYY-MM-DD HH24:MI:SS.FF3 TZH:TZM</span><span class="delimiter">'</span></span>),
+    to_char(e.ts, <span class="string"><span class="delimiter">'</span><span class="content">FMDD. Month YYYY, Day &quot;at&quot; HH12:MI AM</span><span class="delimiter">'</span></span>),
+    to_char(e.ts, <span class="string"><span class="delimiter">'</span><span class="content">DD-MON-YYYY</span><span class="delimiter">'</span></span>),
+    to_char(e.ts, <span class="error">?</span>),
+    to_char(e.ts),
+    to_date(<span class="string"><span class="delimiter">'</span><span class="content">02.01.2024</span><span class="delimiter">'</span></span>, <span class="string"><span class="delimiter">'</span><span class="content">DD.MM.YYYY</span><span class="delimiter">'</span></span>),
+    to_date(<span class="string"><span class="delimiter">'</span><span class="content">2024-01-02</span><span class="delimiter">'</span></span>),
+    to_timestamp(<span class="string"><span class="delimiter">'</span><span class="content">2024-01-02 12:13:14</span><span class="delimiter">'</span></span>, <span class="string"><span class="delimiter">'</span><span class="content">YYYY-MM-DD HH24:MI:SS</span><span class="delimiter">'</span></span>)
+<span class="keyword">FROM</span> Events e</code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>are translated into <a href="https://neo4j.com/docs/cypher-manual/current/functions/temporal/format/"><code>format()</code></a>, <code>date()</code> and <code>localdatetime()</code>, the latter two parsing a string with a pattern.
+Literal format models are converted into the <a href="https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/format/DateTimeFormatter.html#patterns">patterns</a> Neo4j understands.
+All other format models, such as parameters, are passed on as is, so they must already be valid patterns.
+<code>TO_CHAR</code> without a format model uses <code>toString()</code>, numeric format models are not supported.
+In the PostgreSQL dialects, <code>TO_TIMESTAMP</code> is translated into <code>datetime()</code>, as PostgreSQL returns a timestamp with time zone.
+Two-digit years (<code>YY</code>) cannot be parsed there, as PostgreSQL parses them into the year nearest to 2020, while Neo4j parses them into the years 2000 to 2099, as Oracle does in this century.</p>
+</div>
+<div class="admonitionblock note">
+<table>
+<tr>
+<td class="icon">
+<i class="fa icon-note" title="Note"></i>
+</td>
+<td class="content">
+<div class="paragraph">
+<p><code>format()</code> is only available in Cypher 25 (since Neo4j 2025.09).
+Neo4j parses strictly: numbers must have the width of the pattern and names of months or days must match the case of the English names (<code>Jan</code>, not <code>JAN</code>).</p>
+</div>
+</td>
+</tr>
+</table>
+</div>
+<div class="paragraph">
+<p>As in SQL, the case of names of months and days and of meridian indicators follows the case of the element: <code>Mon</code> produces <code>Mar</code>, <code>MON</code> produces <code>MAR</code> and <code>mon</code> produces <code>mar</code>.
+Neo4j produces title case names (and upper case meridian indicators), so format models using upper or lower case are translated by converting the whole formatted value with <code>toUpper()</code> or <code>toLower()</code>.
+Format models that mix cases, or whose literal text or time zone names would change by that conversion, are not supported.
+SQL pads the names of months and days (<code>MONTH</code>, <code>DAY</code>) with blanks to the length of the longest name, unless fill mode is turned on with <code>FM</code>.
+Neo4j does not pad them, so for <code>TO_CHAR</code> fill mode must be turned on for them.
+In the PostgreSQL dialects, <code>FM</code> applies to the next element only, as in PostgreSQL.
+In all other dialects, <code>FM</code> toggles fill mode for all following elements, as in Oracle, so <code>FMDD.MM.</code> produces <code>9.3.</code>.</p>
+</div>
+<div id="e8_4_expected" class="listingblock">
+<div class="content">
+<pre class="CodeRay highlight"><code data-lang="cypher">MATCH (e:Events)
+RETURN
+    format(e.ts, 'yyyy-MM-dd HH:mm:ss.SSS xxx'),
+    format(e.ts, &quot;d. MMMM yyyy, EEEE 'at' h:m a&quot;),
+    toUpper(format(e.ts, 'dd-MMM-yyyy')),
+    format(e.ts, $1),
+    toString(e.ts),
+    date('02.01.2024', 'dd.MM.yyyy'),
+    date('2024-01-02', 'yyyy-MM-dd'),
+    localdatetime('2024-01-02 12:13:14', 'yyyy-MM-dd HH:mm:ss')</code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>The following elements of format models are supported:</p>
+</div>
+<table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 50%;">
+<col style="width: 50%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">SQL</th>
+<th class="tableblock halign-left valign-top">Neo4j</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>YYYY</code>, <code>YY</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>yyyy</code>, <code>yy</code></p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>Q</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>Q</code></p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>MM</code>, <code>MON</code>, <code>MONTH</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>MM</code>, <code>MMM</code>, <code>MMMM</code></p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>DDD</code>, <code>DD</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>DDD</code>, <code>dd</code></p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>DY</code>, <code>DAY</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>EEE</code>, <code>EEEE</code></p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>HH24</code>, <code>HH12</code>, <code>HH</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>HH</code>, <code>hh</code>, <code>hh</code></p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>MI</code>, <code>SS</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>mm</code>, <code>ss</code></p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>MS</code>, <code>US</code>, <code>FF1</code> to <code>FF9</code>, <code>FF</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>SSS</code>, <code>SSSSSS</code>, <code>S</code> repeated 1 to 9 times, <code>SSSSSSSSS</code></p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>AM</code>, <code>PM</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>a</code></p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>TZH:TZM</code>, <code>TZR</code>, <code>TZ</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>xxx</code>, <code>VV</code>, <code>z</code></p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>FM</code> prefix</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">removes padding from the next element (PostgreSQL dialects) or toggles removing padding from all following elements (all other dialects)</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>"text"</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>'text'</code></p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<div class="sect5">
+<h6 id="_durations">Durations</h6>
+<div class="paragraph">
+<p>SQL intervals</p>
+</div>
+<div id="e9_0" class="listingblock">
+<div class="content">
+<pre class="CodeRay highlight"><code data-lang="sql"><span class="class">SELECT</span>
+    INTERVAL <span class="string"><span class="delimiter">'</span><span class="content">2</span><span class="delimiter">'</span></span> <span class="predefined-type">YEAR</span>,
+    INTERVAL <span class="string"><span class="delimiter">'</span><span class="content">1-2</span><span class="delimiter">'</span></span> <span class="predefined-type">YEAR</span> <span class="keyword">TO</span> MONTH,
+    INTERVAL <span class="string"><span class="delimiter">'</span><span class="content">1</span><span class="delimiter">'</span></span> DAY,
+    INTERVAL <span class="string"><span class="delimiter">'</span><span class="content">3</span><span class="delimiter">'</span></span> HOUR,
+    INTERVAL <span class="string"><span class="delimiter">'</span><span class="content">1 02:03:04.5</span><span class="delimiter">'</span></span> DAY <span class="keyword">TO</span> SECOND,
+    INTERVAL <span class="string"><span class="delimiter">'</span><span class="content">-1 02:00:00</span><span class="delimiter">'</span></span> DAY <span class="keyword">TO</span> SECOND,
+    <span class="predefined">cast</span>(<span class="string"><span class="delimiter">'</span><span class="content">P1D</span><span class="delimiter">'</span></span> <span class="keyword">as</span> interval)</code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>are translated into <a href="https://neo4j.com/docs/cypher-manual/current/functions/temporal/duration/">durations</a>:</p>
+</div>
+<div id="e9_0_expected" class="listingblock">
+<div class="content">
+<pre class="CodeRay highlight"><code data-lang="cypher">RETURN
+    duration({years: 2}),
+    duration({years: 1, months: 2}),
+    duration({days: 1}),
+    duration({hours: 3}),
+    duration({days: 1, hours: 2, minutes: 3, seconds: 4, nanoseconds: 500000000}),
+    duration({days: -1, hours: -2}),
+    duration('P1D')</code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>They can be used to do arithmetic with temporal values</p>
+</div>
+<div id="e9_1" class="listingblock">
+<div class="content">
+<pre class="CodeRay highlight"><code data-lang="sql"><span class="class">SELECT</span>
+    e.ts + INTERVAL <span class="string"><span class="delimiter">'</span><span class="content">1</span><span class="delimiter">'</span></span> DAY,
+    e.ts - INTERVAL <span class="string"><span class="delimiter">'</span><span class="content">1-2</span><span class="delimiter">'</span></span> <span class="predefined-type">YEAR</span> <span class="keyword">TO</span> MONTH,
+    date_add(e.ts, INTERVAL <span class="string"><span class="delimiter">'</span><span class="content">2</span><span class="delimiter">'</span></span> DAY),
+    dateadd(month, <span class="integer">3</span>, e.ts),
+    dateadd(week, <span class="integer">2</span>, e.ts),
+    timestampdiff(e.ts, e.created)
+<span class="keyword">FROM</span> Events e</code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>which works in Cypher the same way.
+The difference between two timestamps is computed with <code>duration.inSeconds</code>, as SQL defines it as an interval of days to seconds:</p>
+</div>
+<div id="e9_1_expected" class="listingblock">
+<div class="content">
+<pre class="CodeRay highlight"><code data-lang="cypher">MATCH (e:Events)
+RETURN
+    (e.ts + duration({days: 1})),
+    (e.ts - duration({years: 1, months: 2})),
+    (e.ts + duration({days: 2})),
+    (e.ts + duration({months: 3})),
+    (e.ts + duration({weeks: 2})),
+    duration.inSeconds(e.created, e.ts)</code></pre>
 </div>
 </div>
 </div>
@@ -4010,6 +4349,81 @@ This being said, the <code>DISCTINCT</code> clause is of limited use with the as
     CASE WHEN 1 = 2 THEN NULL ELSE 1 END,
     CASE WHEN 1 IS NOT NULL THEN 2 ELSE 3 END</code></pre>
 </div>
+</div>
+</div>
+<div class="sect5">
+<h6 id="_exists_subqueries"><code>EXISTS</code> subqueries</h6>
+<div class="paragraph">
+<p>Correlated and uncorrelated subqueries in an <code>EXISTS</code> predicate</p>
+</div>
+<div id="e10_0" class="listingblock">
+<div class="content">
+<pre class="CodeRay highlight"><code data-lang="sql"><span class="class">SELECT</span> m.title
+<span class="keyword">FROM</span> Movie m
+<span class="keyword">WHERE</span> <span class="keyword">EXISTS</span> (
+    <span class="class">SELECT</span> * <span class="keyword">FROM</span> Person p <span class="keyword">WHERE</span> p.name = m.director <span class="keyword">AND</span> born &gt; <span class="integer">1970</span>
+)</code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>are translated into <a href="https://neo4j.com/docs/cypher-manual/current/subqueries/existential/">existential subqueries</a>:</p>
+</div>
+<div id="e10_0_expected" class="listingblock">
+<div class="content">
+<pre class="CodeRay highlight"><code data-lang="cypher">MATCH (m:Movie)
+WHERE EXISTS { (p:Person) WHERE (p.name = m.director AND p.born &gt; 1970) }
+RETURN m.title</code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>This works with <code>NOT EXISTS</code> and joins inside the subquery, too.
+Unqualified columns (such as <code>born</code> in the previous example) are resolved against the tables of the subquery.
+The tables in the subquery must use different names or aliases than the tables of the outer query, as they would refer to the same element otherwise in Cypher.</p>
+</div>
+<div id="e10_1" class="listingblock">
+<div class="content">
+<pre class="CodeRay highlight"><code data-lang="sql"><span class="class">SELECT</span> p.name
+<span class="keyword">FROM</span> Person p
+<span class="keyword">WHERE</span> <span class="keyword">NOT</span> <span class="keyword">EXISTS</span> (
+    <span class="class">SELECT</span> <span class="integer">1</span> <span class="keyword">FROM</span> Person d <span class="keyword">JOIN</span> Movie m <span class="keyword">ON</span> m.id = d.directed <span class="keyword">WHERE</span> d.name = p.name <span class="keyword">AND</span> m.released &lt; <span class="integer">2000</span>
+)</code></pre>
+</div>
+</div>
+<div id="e10_1_expected" class="listingblock">
+<div class="content">
+<pre class="CodeRay highlight"><code data-lang="cypher">MATCH (p:Person)
+WHERE NOT (EXISTS { (d:Person)-[directed:DIRECTED]-&gt;(m:Movie) WHERE (d.name = p.name AND m.released &lt; 2000) })
+RETURN p.name</code></pre>
+</div>
+</div>
+</div>
+<div class="sect5">
+<h6 id="_count_subqueries"><code>COUNT</code> subqueries</h6>
+<div class="paragraph">
+<p>Scalar subqueries that only count rows, either with <code>count(*)</code> or with <code>count(column)</code>, can be used in projections and predicates</p>
+</div>
+<div id="e11_0" class="listingblock">
+<div class="content">
+<pre class="CodeRay highlight"><code data-lang="sql"><span class="class">SELECT</span>
+    p.name,
+    (<span class="class">SELECT</span> <span class="predefined">count</span>(*) <span class="keyword">FROM</span> Movie m <span class="keyword">WHERE</span> m.director = p.name) <span class="keyword">AS</span> directed
+<span class="keyword">FROM</span> Person p
+<span class="keyword">WHERE</span> (<span class="class">SELECT</span> <span class="predefined">count</span>(m.tagline) <span class="keyword">FROM</span> Movie m <span class="keyword">WHERE</span> m.director = p.name) &gt; <span class="integer">1</span></code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>and are translated into <a href="https://neo4j.com/docs/cypher-manual/current/subqueries/count/"><code>COUNT</code> subqueries</a>.
+Counting a column will add an <code>IS NOT NULL</code> condition for that column:</p>
+</div>
+<div id="e11_0_expected" class="listingblock">
+<div class="content">
+<pre class="CodeRay highlight"><code data-lang="cypher">MATCH (p:Person)
+WHERE COUNT { (m:Movie) WHERE (m.director = p.name AND m.tagline IS NOT NULL) } &gt; 1
+RETURN p.name, COUNT { (m:Movie) WHERE m.director = p.name } AS directed</code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>Other scalar subqueries, or <code>EXISTS</code> subqueries with <code>GROUP BY</code>, <code>HAVING</code>, <code>LIMIT</code> or <code>OFFSET</code> clauses are not supported.</p>
 </div>
 </div>
 </div>
@@ -4671,12 +5085,12 @@ RETURN p.name AS actor, d.name AS director, m.title</code></pre>
 <td class="tableblock halign-left valign-top"><p class="tableblock"><code>MATCH (p:People) WITH avg(p.age) AS \`avg(age)\</code>, p.name AS __group_col_0 RETURN `avg(age)\``</p></td>
 </tr>
 <tr>
-<td class="tableblock halign-left valign-top"><p class="tableblock"><code>SELECT percentileCont(age) FROM People p GROUP BY name</code></p></td>
-<td class="tableblock halign-left valign-top"><p class="tableblock"><code>MATCH (p:People) WITH percentileCont(p.age) AS \`percentileCont(age)\</code>, p.name AS __group_col_0 RETURN `percentileCont(age)\``</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>SELECT percentileCont(age, 0.5) AS median FROM People p GROUP BY name</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>MATCH (p:People) WITH percentileCont(p.age, 0.5) AS median, p.name AS __group_col_0 RETURN median</code></p></td>
 </tr>
 <tr>
-<td class="tableblock halign-left valign-top"><p class="tableblock"><code>SELECT percentileDisc(age) FROM People p GROUP BY name</code></p></td>
-<td class="tableblock halign-left valign-top"><p class="tableblock"><code>MATCH (p:People) WITH percentileDisc(p.age) AS \`percentileDisc(age)\</code>, p.name AS __group_col_0 RETURN `percentileDisc(age)\``</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>SELECT percentileDisc(age, 0.5) AS median FROM People p GROUP BY name</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>MATCH (p:People) WITH percentileDisc(p.age, 0.5) AS median, p.name AS __group_col_0 RETURN median</code></p></td>
 </tr>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock"><code>SELECT stDev(age) FROM People p GROUP BY name</code></p></td>
@@ -4754,6 +5168,42 @@ RETURN p.name AS actor, d.name AS director, m.title</code></pre>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock"><code>SELECT DISTINCT name FROM People p GROUP BY name HAVING count(*) &gt; 5</code></p></td>
 <td class="tableblock halign-left valign-top"><p class="tableblock"><code>MATCH (p:People) WITH p.name AS name, count(*) AS <em>having_col_0 WHERE </em>having_col_0 &gt; 5 RETURN DISTINCT name</code></p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<div class="sect4">
+<h5 id="_aliases_are_only_in_scope_after_the_with_clause">Aliases are only in scope after the <code>WITH</code> clause</h5>
+<div class="paragraph">
+<p>The aliases of the projection are defined by the generated <code>WITH</code> clause, so they can be used in the <code>HAVING</code> condition, but not in the <code>WITH</code> clause itself, for example in correlated subqueries or aggregates only used in <code>HAVING</code>.</p>
+</div>
+<table id="groupingAliasScope" class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 50%;">
+<col style="width: 50%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">SQL</th>
+<th class="tableblock halign-left valign-top">Cypher equivalent</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>SELECT p.name AS name, (SELECT count(<strong>) FROM Movie m WHERE m.director = p.name) AS c FROM People p GROUP BY p.name HAVING count(</strong>) &gt; 0</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>MATCH (p:People) WITH p.name AS name, COUNT { (m:Movie) WHERE m.director = p.name } AS c, count(*) AS <em>having_col_0 WHERE </em>having_col_0 &gt; 0 RETURN name, c</code></p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>SELECT p.age AS age, count(*) AS c FROM People p GROUP BY p.age HAVING max(p.age) &gt; 1</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>MATCH (p:People) WITH p.age AS age, count(*) AS c, max(p.age) AS <em>having_col_0 WHERE </em>having_col_0 &gt; 1 RETURN age, c</code></p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>SELECT p.name AS name, count(<strong>) AS c FROM People p GROUP BY p.name HAVING (SELECT count(</strong>) FROM Movie m WHERE m.director = p.name) &gt; 0</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>MATCH (p:People) WITH p.name AS name, count(*) AS c WHERE COUNT { (m:Movie) WHERE m.director = name } &gt; 0 RETURN name, c</code></p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>SELECT count(*) AS c FROM People p HAVING to_char(max(p.born), 'YYYY') = '2024'</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>MATCH (p:People) WITH count(*) AS c, max(p.born) AS <em>having_col_0 WHERE format(</em>having_col_0, 'yyyy') = '2024' RETURN c</code></p></td>
 </tr>
 </tbody>
 </table>
@@ -6258,7 +6708,7 @@ For more information, see <a href="#s2c_star_selects">Star-Selects</a>.</p>
 </div>
 <div id="footer">
 <div id="footer-text">
-Last updated 2026-12-21 09:32:53 UTC
+Last updated 2026-12-21 16:02:52 UTC
 </div>
 </div>
 </body>
