@@ -23,6 +23,8 @@ import java.util.Objects;
 
 import org.neo4j.bolt.connection.exception.BoltGqlErrorException;
 
+import static org.neo4j.jdbc.Neo4jExceptionParameters.withSqlState;
+
 /**
  * See <a href="https://neo4j.com/docs/status-codes/current/errors/gql-errors/">GQLStatus
  * error codes</a>.
@@ -188,14 +190,12 @@ enum GQLError {
 
 		Neo4jExceptionParameters withTemplatedMessage(Object... args) {
 			var template = this.error.getPrefix() + " - " + this.error.messageTemplate;
-			return Neo4jExceptionParameters.withSqlState(template.formatted(args), this.error.name().substring(1),
-					this.cause);
+			return withSqlState(template.formatted(args), this.error.name().substring(1), this.cause);
 		}
 
 		Neo4jExceptionParameters withMessage(String msg) {
 			var template = this.error.getPrefix() + " - %s";
-			return Neo4jExceptionParameters.withSqlState(template.formatted(msg), this.error.name().substring(1),
-					this.cause);
+			return withSqlState(template.formatted(msg), this.error.name().substring(1), this.cause);
 		}
 
 	}

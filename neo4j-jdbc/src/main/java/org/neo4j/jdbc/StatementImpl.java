@@ -67,6 +67,7 @@ import org.neo4j.jdbc.values.Record;
 import org.neo4j.jdbc.values.Values;
 
 import static org.neo4j.jdbc.Neo4jExceptionParameters.withCause;
+import static org.neo4j.jdbc.Neo4jExceptionParameters.withInternal;
 import static org.neo4j.jdbc.Neo4jExceptionParameters.withReason;
 
 non-sealed class StatementImpl implements Neo4jStatement {
@@ -473,7 +474,7 @@ non-sealed class StatementImpl implements Neo4jStatement {
 					entry.setValue(Values.value(buf.toString()));
 				}
 				catch (IOException ex) {
-					throw new Neo4jException(Neo4jExceptionParameters.withInternal(ex));
+					throw new Neo4jException(withInternal(ex));
 				}
 			}
 			else if (entry.getValue() instanceof InputStream inputStream) {

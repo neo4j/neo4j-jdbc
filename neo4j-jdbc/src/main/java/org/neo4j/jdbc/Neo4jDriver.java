@@ -87,6 +87,7 @@ import org.neo4j.jdbc.tracing.Neo4jTracer;
 import org.neo4j.jdbc.translator.spi.Translator;
 import org.neo4j.jdbc.translator.spi.TranslatorFactory;
 
+import static org.neo4j.jdbc.Neo4jExceptionParameters.withCause;
 import static org.neo4j.jdbc.Neo4jExceptionParameters.withInternal;
 import static org.neo4j.jdbc.Neo4jExceptionParameters.withReason;
 
@@ -644,7 +645,7 @@ public final class Neo4jDriver implements Neo4jDriverExtensions {
 				.join();
 		}
 		catch (CompletionException ex) {
-			var parameters = Neo4jExceptionParameters.withCause(ex);
+			var parameters = withCause(ex);
 			throw new UncheckedSQLException(parameters.isTransient() ? new Neo4jTransientException(parameters)
 					: new Neo4jException(parameters));
 		}

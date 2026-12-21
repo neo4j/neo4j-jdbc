@@ -53,6 +53,10 @@ import org.neo4j.jdbc.internal.bolt.BoltAdapters;
 import org.neo4j.jdbc.values.Record;
 import org.neo4j.jdbc.values.Values;
 
+import static org.neo4j.jdbc.Neo4jExceptionParameters.withInternal;
+import static org.neo4j.jdbc.Neo4jExceptionParameters.withMessageAndCause;
+import static org.neo4j.jdbc.Neo4jExceptionParameters.withReason;
+
 final class DefaultTransactionImpl implements Neo4jTransaction {
 
 	private final BoltConnection boltConnection;
@@ -170,7 +174,7 @@ final class DefaultTransactionImpl implements Neo4jTransaction {
 	public PullResponse pull(RunResponse runResponse, long request) throws SQLException {
 		assertNoException();
 		if (!State.READY.equals(this.state)) {
-			throw new Neo4jException(Neo4jExceptionParameters.withReason(
+			throw new Neo4jException(withReason(
 					String.format("The requested action is not supported in %s transaction state", this.state)));
 		}
 		var handler = new BasicResponseHandler();
@@ -285,7 +289,7 @@ final class DefaultTransactionImpl implements Neo4jTransaction {
 		catch (InterruptedException ex) {
 			Thread.currentThread().interrupt();
 			fail(new Neo4jException(GQLError.$25N02.withMessage("The transaction is no longer valid")));
-			throw new Neo4jException(Neo4jExceptionParameters.withInternal(ex, "The thread has been interrupted."));
+			throw new Neo4jException(withInternal(ex, "The thread has been interrupted."));
 		}
 		catch (ExecutionException ex) {
 			var cause = ex.getCause();
@@ -293,8 +297,7 @@ final class DefaultTransactionImpl implements Neo4jTransaction {
 				cause = ex;
 			}
 
-			var parameters = Neo4jExceptionParameters.withMessageAndCause("An error occurred while handling request",
-					cause);
+			var parameters = withMessageAndCause("An error occurred while handling request", cause);
 			// The parameters carry the unwrapped cause, use the same for deciding
 			// whether the server answered and whether the connection is still usable
 			var serverAnswered = parameters.cause() instanceof BoltFailureException;
@@ -336,7 +339,7 @@ final class DefaultTransactionImpl implements Neo4jTransaction {
 
 	private void assertRunnableState() throws SQLException {
 		if (!isRunnable()) {
-			throw new Neo4jException(Neo4jExceptionParameters.withReason(
+			throw new Neo4jException(withReason(
 					String.format("The requested action is not supported in %s transaction state", this.state)));
 		}
 	}

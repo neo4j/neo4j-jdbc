@@ -60,6 +60,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
+import static org.neo4j.jdbc.Neo4jExceptionParameters.withCause;
 
 class DatabaseMetadataImplTests {
 
@@ -93,8 +94,8 @@ class DatabaseMetadataImplTests {
 		given(transaction.runAndPull(anyString(), any(), anyInt(), anyInt()))
 			.willReturn(new Neo4jTransaction.RunAndPullResponses(mock(), pullResponse));
 		given(connection.newMetadataTransaction(any()))
-			.willThrow(new Neo4jTransientException(
-					Neo4jExceptionParameters.withCause(new BoltServiceUnavailableException("Connection refused"))))
+			.willThrow(
+					new Neo4jTransientException(withCause(new BoltServiceUnavailableException("Connection refused"))))
 			.willReturn(transaction);
 
 		var metaData = new DatabaseMetadataImpl(connection, false, 1000, List.of());
