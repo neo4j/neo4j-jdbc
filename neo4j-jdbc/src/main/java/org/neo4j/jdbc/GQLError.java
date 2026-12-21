@@ -22,7 +22,6 @@ import java.util.Map;
 import java.util.Objects;
 
 import org.neo4j.bolt.connection.exception.BoltGqlErrorException;
-import org.neo4j.jdbc.Neo4jException.Args;
 
 /**
  * See <a href="https://neo4j.com/docs/status-codes/current/errors/gql-errors/">GQLStatus
@@ -140,11 +139,11 @@ enum GQLError {
 		return new ErrorAndCause(this, cause);
 	}
 
-	Args withTemplatedMessage(Object... args) {
+	Neo4jExceptionParameters withTemplatedMessage(Object... args) {
 		return new ErrorAndCause(this, null).withTemplatedMessage(args);
 	}
 
-	Args withMessage(String msg) {
+	Neo4jExceptionParameters withMessage(String msg) {
 		return new ErrorAndCause(this, null).withMessage(msg);
 	}
 
@@ -182,14 +181,14 @@ enum GQLError {
 			this.cause = cause;
 		}
 
-		Args withTemplatedMessage(Object... args) {
+		Neo4jExceptionParameters withTemplatedMessage(Object... args) {
 			var template = this.error.getPrefix() + " - " + this.error.messageTemplate;
-			return new Args(template.formatted(args), this.error.name().substring(1), this.cause);
+			return Neo4jExceptionParameters.of(template.formatted(args), this.error.name().substring(1), this.cause);
 		}
 
-		Args withMessage(String msg) {
+		Neo4jExceptionParameters withMessage(String msg) {
 			var template = this.error.getPrefix() + " - %s";
-			return new Args(template.formatted(msg), this.error.name().substring(1), this.cause);
+			return Neo4jExceptionParameters.of(template.formatted(msg), this.error.name().substring(1), this.cause);
 		}
 
 	}

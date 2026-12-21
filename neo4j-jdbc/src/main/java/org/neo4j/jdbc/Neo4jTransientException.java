@@ -44,11 +44,11 @@ final class Neo4jTransientException extends SQLTransientException implements Gql
 
 	private final GqlStatusObject gqlCause;
 
-	Neo4jTransientException(Neo4jException.Args args) {
-		super(args.reason(), args.sqlState(), args.cause());
+	Neo4jTransientException(Neo4jExceptionParameters parameters) {
+		super(parameters.reason(), parameters.sqlState(), parameters.cause());
 
-		this.diagnosticRecord = args.diagnosticRecordAsHashMap();
-		this.gqlCause = args.gqlCause();
+		this.diagnosticRecord = parameters.diagnosticRecordAsHashMap();
+		this.gqlCause = parameters.gqlCause();
 	}
 
 	@Override

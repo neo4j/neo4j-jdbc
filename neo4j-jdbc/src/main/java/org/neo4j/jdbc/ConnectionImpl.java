@@ -677,9 +677,9 @@ final class ConnectionImpl implements Neo4jConnection {
 			if (!(cause instanceof BoltFailureException)) {
 				this.fatalException = new Neo4jException(
 						GQLError.$08000.withMessage("The connection is no longer valid"));
-				var args = withCause(cause);
-				handleFatalException(this.fatalException,
-						args.isTransient() ? new Neo4jTransientException(args) : new Neo4jException(args));
+				var parameters = withCause(cause);
+				handleFatalException(this.fatalException, parameters.isTransient()
+						? new Neo4jTransientException(parameters) : new Neo4jException(parameters));
 			}
 			return false;
 		}

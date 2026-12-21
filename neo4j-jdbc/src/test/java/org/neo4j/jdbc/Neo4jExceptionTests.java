@@ -62,11 +62,11 @@ class Neo4jExceptionTests {
 
 	/**
 	 * Creates the exception in the same way as the call sites in the driver do.
-	 * @param args the arguments for the exception
+	 * @param parameters the parameters for the exception
 	 * @return a new exception
 	 */
-	static SQLException newException(Neo4jException.Args args) {
-		return args.isTransient() ? new Neo4jTransientException(args) : new Neo4jException(args);
+	static SQLException newException(Neo4jExceptionParameters parameters) {
+		return parameters.isTransient() ? new Neo4jTransientException(parameters) : new Neo4jException(parameters);
 	}
 
 	static BoltFailureException failure(String code) {
