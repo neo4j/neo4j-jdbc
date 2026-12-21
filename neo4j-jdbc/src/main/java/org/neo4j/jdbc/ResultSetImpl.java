@@ -74,7 +74,7 @@ import org.neo4j.jdbc.values.Type;
 import org.neo4j.jdbc.values.UncoercibleException;
 import org.neo4j.jdbc.values.Value;
 
-import static org.neo4j.jdbc.Neo4jException.withReason;
+import static org.neo4j.jdbc.Neo4jExceptionParameters.withReason;
 
 final class ResultSetImpl implements Neo4jResultSet {
 

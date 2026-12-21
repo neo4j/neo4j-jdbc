@@ -66,7 +66,7 @@ import org.neo4j.jdbc.values.Type;
 import org.neo4j.jdbc.values.Value;
 import org.neo4j.jdbc.values.Values;
 
-import static org.neo4j.jdbc.Neo4jException.withReason;
+import static org.neo4j.jdbc.Neo4jExceptionParameters.withReason;
 
 /**
  * Internal implementation for providing Neo4j specific database metadata.

@@ -42,8 +42,8 @@ import org.neo4j.jdbc.internal.bolt.BoltAdapters;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
-import static org.neo4j.jdbc.Neo4jException.withCause;
-import static org.neo4j.jdbc.Neo4jException.withMessageAndCause;
+import static org.neo4j.jdbc.Neo4jExceptionParameters.withCause;
+import static org.neo4j.jdbc.Neo4jExceptionParameters.withMessageAndCause;
 
 class Neo4jExceptionTests {
 

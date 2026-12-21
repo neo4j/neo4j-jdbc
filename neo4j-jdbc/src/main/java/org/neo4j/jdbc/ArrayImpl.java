@@ -41,7 +41,7 @@ import org.neo4j.jdbc.values.Value;
 import org.neo4j.jdbc.values.Values;
 import org.neo4j.jdbc.values.Vector;
 
-import static org.neo4j.jdbc.Neo4jException.withReason;
+import static org.neo4j.jdbc.Neo4jExceptionParameters.withReason;
 
 /**
  * Array implementation working on a list of {@link Value values}. Byte array has a

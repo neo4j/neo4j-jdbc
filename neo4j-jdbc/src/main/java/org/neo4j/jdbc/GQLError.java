@@ -183,12 +183,14 @@ enum GQLError {
 
 		Neo4jExceptionParameters withTemplatedMessage(Object... args) {
 			var template = this.error.getPrefix() + " - " + this.error.messageTemplate;
-			return Neo4jExceptionParameters.of(template.formatted(args), this.error.name().substring(1), this.cause);
+			return Neo4jExceptionParameters.withSqlState(template.formatted(args), this.error.name().substring(1),
+					this.cause);
 		}
 
 		Neo4jExceptionParameters withMessage(String msg) {
 			var template = this.error.getPrefix() + " - %s";
-			return Neo4jExceptionParameters.of(template.formatted(msg), this.error.name().substring(1), this.cause);
+			return Neo4jExceptionParameters.withSqlState(template.formatted(msg), this.error.name().substring(1),
+					this.cause);
 		}
 
 	}

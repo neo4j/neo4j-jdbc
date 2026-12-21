@@ -84,9 +84,9 @@ import org.neo4j.jdbc.translator.spi.Cache;
 import org.neo4j.jdbc.translator.spi.Translator;
 import org.neo4j.jdbc.values.Type;
 
-import static org.neo4j.jdbc.Neo4jException.withCause;
-import static org.neo4j.jdbc.Neo4jException.withInternal;
-import static org.neo4j.jdbc.Neo4jException.withReason;
+import static org.neo4j.jdbc.Neo4jExceptionParameters.withCause;
+import static org.neo4j.jdbc.Neo4jExceptionParameters.withInternal;
+import static org.neo4j.jdbc.Neo4jExceptionParameters.withReason;
 
 /**
  * A Neo4j specific implementation of {@link Connection}.

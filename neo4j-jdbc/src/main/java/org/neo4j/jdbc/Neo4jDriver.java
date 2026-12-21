@@ -87,8 +87,8 @@ import org.neo4j.jdbc.tracing.Neo4jTracer;
 import org.neo4j.jdbc.translator.spi.Translator;
 import org.neo4j.jdbc.translator.spi.TranslatorFactory;
 
-import static org.neo4j.jdbc.Neo4jException.withInternal;
-import static org.neo4j.jdbc.Neo4jException.withReason;
+import static org.neo4j.jdbc.Neo4jExceptionParameters.withInternal;
+import static org.neo4j.jdbc.Neo4jExceptionParameters.withReason;
 
 /**
  * The main entry point for the Neo4j JDBC driver. There is usually little need to use
@@ -644,7 +644,7 @@ public final class Neo4jDriver implements Neo4jDriverExtensions {
 				.join();
 		}
 		catch (CompletionException ex) {
-			var parameters = Neo4jException.withCause(ex);
+			var parameters = Neo4jExceptionParameters.withCause(ex);
 			throw new UncheckedSQLException(parameters.isTransient() ? new Neo4jTransientException(parameters)
 					: new Neo4jException(parameters));
 		}

@@ -50,7 +50,7 @@ import org.neo4j.jdbc.values.UnsupportedType;
 import org.neo4j.jdbc.values.Value;
 import org.neo4j.jdbc.values.VectorValue;
 
-import static org.neo4j.jdbc.Neo4jException.withReason;
+import static org.neo4j.jdbc.Neo4jExceptionParameters.withReason;
 
 final class ResultSetMetaDataImpl implements ResultSetMetaData {
 

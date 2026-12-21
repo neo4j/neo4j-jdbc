@@ -23,21 +23,11 @@ import java.sql.SQLException;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
-import java.util.concurrent.CompletionException;
-import java.util.concurrent.ExecutionException;
-
-import org.neo4j.bolt.connection.exception.BoltConnectionAcquisitionException;
-import org.neo4j.bolt.connection.exception.BoltFailureException;
-import org.neo4j.bolt.connection.exception.BoltGqlErrorException;
-import org.neo4j.bolt.connection.exception.BoltServiceUnavailableException;
-import org.neo4j.bolt.connection.exception.BoltTransientException;
 
 /**
- * Tooling to centralize creation of {@link SQLException SQL exceptions}, that aim to
- * match Neo4j GQL errors. The class itself is essentially a wrapper created to avoid the
- * construction of the exception inside the builder functions to avoid adding unnessary
- * stack frames.
+ * A {@link SQLException SQL exception} that aims to match Neo4j GQL errors. Use the
+ * {@code with...} functions of {@link Neo4jExceptionParameters} to describe it. They
+ * don't create the exception themselves, so that they don't add unnecessary stack frames.
  *
  * @author Michael J. Simons
  * @since 6.4.0
@@ -46,100 +36,6 @@ final class Neo4jException extends SQLException implements GqlStatusObject {
 
 	@Serial
 	private static final long serialVersionUID = 4192957098450787651L;
-
-	/**
-	 * Codes in the {@literal TransientError} class that are not retryable. The Neo4j Java
-	 * Driver maps those to non-retryable exceptions, too.
-	 */
-	private static final Set<String> NON_RETRYABLE_TRANSIENT_ERRORS = Set
-		.of("Neo.TransientError.Transaction.Terminated", "Neo.TransientError.Transaction.LockClientStopped");
-
-	private static Throwable unwrap(Throwable cause) {
-		var result = cause;
-		while ((result instanceof CompletionException || result instanceof ExecutionException)
-				&& result.getCause() != null) {
-			result = result.getCause();
-		}
-		return result;
-	}
-
-	/**
-	 * Mirrors the cases in which the Neo4j Java Driver creates exceptions that implement
-	 * {@code org.neo4j.driver.exceptions.RetryableException}.
-	 * @param cause the cause to check
-	 * @return {@literal true} if the failure is worth retrying
-	 */
-	private static boolean isTransient(Throwable cause) {
-		if (cause instanceof BoltFailureException boltFailureException) {
-			var code = boltFailureException.code();
-			if (code == null) {
-				return false;
-			}
-			return (code.startsWith("Neo.TransientError.") && !NON_RETRYABLE_TRANSIENT_ERRORS.contains(code))
-					|| "Neo.ClientError.Security.AuthorizationExpired".equalsIgnoreCase(code);
-		}
-		return cause instanceof BoltServiceUnavailableException || cause instanceof BoltTransientException
-				|| cause instanceof BoltConnectionAcquisitionException;
-	}
-
-	/**
-	 * Creates a new exception from a cause that potentially carries a Bolt error with GQL
-	 * errors from the transactions or falls down to wrapping the cause into a SQL
-	 * exception.
-	 * @param cause the cause to check for "real" GQL errors
-	 * @return the exception to be thrown
-	 */
-	static Neo4jExceptionParameters withCause(Throwable cause) {
-		return withMessageAndCause(null, cause);
-	}
-
-	/**
-	 * Creates a new exception from a cause that potentially carries a Bolt error with GQL
-	 * errors from the transactions or falls down to wrapping the cause into a SQL
-	 * exception.
-	 * @param message can be null, only used when there's no underlying bolt issue
-	 * @param cause the cause to check for "real" GQL errors
-	 * @return the exception to be thrown
-	 */
-	static Neo4jExceptionParameters withMessageAndCause(String message, Throwable cause) {
-		cause = unwrap(cause);
-		if (cause instanceof BoltGqlErrorException gqlErrorException && gqlErrorException.gqlStatus() != null) {
-			var sqlState = gqlErrorException.gqlStatus();
-			String reason;
-			// Those are general processing exceptions with really not helpful status
-			// message, so we add the message of the original cause
-			if (GQLError.isCatchAll(gqlErrorException)) {
-				reason = String.format("%s (%s)", gqlErrorException.statusDescription(), cause.getMessage());
-			}
-			else {
-				reason = gqlErrorException.statusDescription();
-			}
-
-			return Neo4jExceptionParameters.of(reason, sqlState, cause,
-					GqlStatusObjectImpl.adaptDiagnosticRecord(gqlErrorException),
-					gqlErrorException.gqlCause().map(GqlStatusObjectImpl::of).orElse(null), isTransient(cause));
-		}
-
-		var parameters = GQLError.$50N42.causedBy(cause).withMessage((message != null) ? message : cause.getMessage());
-		return isTransient(cause) ? parameters.asTransient() : parameters;
-	}
-
-	static Neo4jExceptionParameters withInternal(Exception ex) {
-		return withInternal(ex, ex.getMessage());
-	}
-
-	static Neo4jExceptionParameters withInternal(Exception ex, String msg) {
-		return GQLError.$50N00.causedBy(ex).withTemplatedMessage(ex.getClass().getName(), msg);
-	}
-
-	/**
-	 * This exists to encapsulate the use of "raw" {@link SQLException SQL exceptions}.
-	 * @param reason the reason for the new exception
-	 * @return the exception to be thrown
-	 */
-	static Neo4jExceptionParameters withReason(String reason) {
-		return GQLError.$50N42.withMessage(reason);
-	}
 
 	private final HashMap<String, String> diagnosticRecord;
 
