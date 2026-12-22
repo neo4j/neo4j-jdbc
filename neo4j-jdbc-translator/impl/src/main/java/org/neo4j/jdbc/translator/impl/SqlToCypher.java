@@ -3079,22 +3079,22 @@ final class SqlToCypher implements Translator {
 		}
 
 		/**
-		 * Runs a lookup of pattern elements that are not part of the resulting pattern,
-		 * so that neither the relationships it resolves nor the names it generates are
-		 * bound in the current scope.
+		 * Runs a lookup of pattern elements that are not part of the resulting pattern.
+		 * The keys of the resolved relationships and names are stored before the lookup
+		 * is executed and restored after, so that the lookup does not add more bindings.
 		 * @param lookup the lookup to run
 		 * @param <T> the type of the result
 		 * @return the result of the lookup
 		 */
 		private <T> T withoutBinding(Supplier<T> lookup) {
-			var relationships = new HashSet<>(this.resolvedRelationships.keySet());
-			var generatedNames = new HashSet<>(this.generatedNames.keySet());
+			var ogRelationshipKeys = new HashSet<>(this.resolvedRelationships.keySet());
+			var ogGeneratedNameKeys = new HashSet<>(this.generatedNames.keySet());
 			try {
 				return lookup.get();
 			}
 			finally {
-				this.resolvedRelationships.keySet().retainAll(relationships);
-				this.generatedNames.keySet().retainAll(generatedNames);
+				this.resolvedRelationships.keySet().retainAll(ogRelationshipKeys);
+				this.generatedNames.keySet().retainAll(ogGeneratedNameKeys);
 			}
 		}
 

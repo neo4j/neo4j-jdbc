@@ -89,16 +89,14 @@ final class TracingObservationProvider implements ObservationProvider, Tracing.S
 	@Override
 	public HttpExchangeObservation httpExchange(ImmutableObservation observationParent, URI uri, String method,
 			String uriTemplate, BiConsumer<String, String> setter) {
-		if (observationParent != null) {
-			if (observationParent instanceof TracingObservation tracingObservation) {
-				var span = tracingObservation.span();
-				var spanId = span.spanId();
-				if (isManagedSpan(spanId)) {
-					try (@SuppressWarnings("try")
-					var ignored = this.tracer.withSpan(span)) {
-						return new TracingHttpExchangeObservation(
-								this.tracer.startClientWithoutScope(method, createHttpTags(uri, method), setter));
-					}
+		if (observationParent instanceof TracingObservation tracingObservation) {
+			var span = tracingObservation.span();
+			var spanId = span.spanId();
+			if (isManagedSpan(spanId)) {
+				try (@SuppressWarnings("try")
+				var ignored = this.tracer.withSpan(span)) {
+					return new TracingHttpExchangeObservation(
+							this.tracer.startClientWithoutScope(method, createHttpTags(uri, method), setter));
 				}
 			}
 		}

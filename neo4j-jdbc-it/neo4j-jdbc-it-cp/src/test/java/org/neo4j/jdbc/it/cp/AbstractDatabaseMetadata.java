@@ -1398,7 +1398,7 @@ abstract class AbstractDatabaseMetadata extends IntegrationTestBase {
 	 * @param test the test to run with a connection that is free to change its catalog
 	 */
 	private void withOtherCatalog(SqlConsumer<Connection> test) throws SQLException {
-		try (var connection = getConnection(); var stmt = connection.createStatement()) {
+		try (var localConnection = getConnection(); var stmt = localConnection.createStatement()) {
 			stmt.executeUpdate("CREATE DATABASE %s IF NOT EXISTS WAIT".formatted(OTHER_CATALOG));
 			try {
 				// executeUpdate commits right away when auto-commit is on. A plain
@@ -1406,16 +1406,16 @@ abstract class AbstractDatabaseMetadata extends IntegrationTestBase {
 				// keeps the transaction open until its result set is closed, and the
 				// catalog can't be changed before that
 				stmt.executeUpdate("CREATE (:Person {name: 'A'})-[:ACTED_IN {role: 'B'}]->(:Movie {title: 'C'})");
-				connection.setCatalog(OTHER_CATALOG);
+				localConnection.setCatalog(OTHER_CATALOG);
 				stmt.executeUpdate("MATCH (n) DETACH DELETE n");
 				stmt.executeUpdate(
 						"CREATE (:Book {isbn: '978-3-16-148410-0', title: 'D'})-[:WRITTEN_BY {year: 2026}]->(:Author {name: 'E'})");
-				connection.setCatalog("neo4j");
+				localConnection.setCatalog("neo4j");
 
-				test.accept(connection);
+				test.accept(localConnection);
 			}
 			finally {
-				connection.setCatalog("neo4j");
+				localConnection.setCatalog("neo4j");
 				stmt.executeUpdate("DROP DATABASE %s IF EXISTS WAIT".formatted(OTHER_CATALOG));
 			}
 		}

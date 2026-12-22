@@ -1005,7 +1005,7 @@ public final class Neo4jDriver implements Neo4jDriverExtensions {
 		return List.of();
 	}
 
-	private boolean inAllowList(String fqn, String allowList) {
+	private static boolean inAllowList(String fqn, String allowList) {
 		if ("*".equalsIgnoreCase(allowList) || ALWAYS_ALLOWED_TRANSLATOR_FACTORIES.contains(fqn)) {
 			return true;
 		}

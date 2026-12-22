@@ -687,6 +687,10 @@ final class ConnectionImpl implements Neo4jConnection {
 			}
 		}
 
+		return validateThroughResetMessage(timeout);
+	}
+
+	private boolean validateThroughResetMessage(int timeout) throws Neo4jException {
 		try {
 			var handler = new BasicResponseHandler();
 			var future = this.boltConnection
@@ -710,7 +714,6 @@ final class ConnectionImpl implements Neo4jConnection {
 		}
 		catch (ExecutionException ex) {
 			var parameters = withCause(Optional.ofNullable(ex.getCause()).orElse(ex));
-			// The parameters carry the unwrapped cause
 			if (!(parameters.cause() instanceof BoltFailureException)) {
 				this.fatalException = new Neo4jException(
 						GQLError.$08000.withMessage("The connection is no longer valid"));

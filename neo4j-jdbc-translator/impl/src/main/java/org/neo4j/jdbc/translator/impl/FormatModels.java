@@ -272,9 +272,11 @@ final class FormatModels {
 			if (isUpperCase) {
 				possibleCases.retainAll(Set.of(TextCase.UPPER));
 			}
+			else if (isLowerCase) {
+				possibleCases.retainAll(Set.of(TextCase.LOWER));
+			}
 			else {
-				possibleCases.retainAll(isLowerCase ? Set.of(TextCase.LOWER)
-						: isTitleCase ? Set.of(TextCase.AS_IS) : Set.<TextCase>of());
+				possibleCases.retainAll(isTitleCase ? Set.of(TextCase.AS_IS) : Set.<TextCase>of());
 			}
 		}
 		else if (MERIDIAN_INDICATORS.contains(element)) {
