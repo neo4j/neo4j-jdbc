@@ -885,6 +885,8 @@
 							<ignoreMissingClassesByRegularExpressions>
 								<!-- Prior to shared Bolt, have been internal anyway, see below. -->
 								<ignoreMissingClassesByRegularExpression>org.neo4j.jdbc.internal.bolt.response.*</ignoreMissingClassesByRegularExpression>
+								<!-- Relocated ANTLR in released Spark cleaner jars, excluding it below does not stop japicmp from loading it as a supertype -->
+								<ignoreMissingClassesByRegularExpression>org\.neo4j\.jdbc\.translator\.sparkcleaner\.internal\.shaded\..*</ignoreMissingClassesByRegularExpression>
 							</ignoreMissingClassesByRegularExpressions>
 							<breakBuildBasedOnSemanticVersioning>true</breakBuildBasedOnSemanticVersioning>
 							<overrideCompatibilityChangeParameters>
