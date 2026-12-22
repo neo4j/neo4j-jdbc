@@ -86,8 +86,10 @@ public sealed interface Neo4jConnection extends Connection, Neo4jMetadataWriter 
 	void flushTranslationCache();
 
 	/**
-	 * Returns the name of the database for this connection.
-	 * @return the name of the database for this connection
+	 * Returns the name of the database this connection currently targets. This is the
+	 * same value as {@link #getCatalog()} and changes when the catalog is changed via
+	 * {@link #setCatalog(String)}.
+	 * @return the name of the database this connection currently targets
 	 */
 	String getDatabaseName();
 

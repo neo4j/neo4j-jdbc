@@ -93,7 +93,7 @@ class DatabaseMetadataImplTests {
 		var transaction = mock(Neo4jTransaction.class);
 		given(transaction.runAndPull(anyString(), any(), anyInt(), anyInt()))
 			.willReturn(new Neo4jTransaction.RunAndPullResponses(mock(), pullResponse));
-		given(connection.newMetadataTransaction(any()))
+		given(connection.newMetadataTransaction(any(), any()))
 			.willThrow(
 					new Neo4jTransientException(withCause(new BoltServiceUnavailableException("Connection refused"))))
 			.willReturn(transaction);
@@ -226,21 +226,6 @@ class DatabaseMetadataImplTests {
 
 		assertThatExceptionOfType(SQLException.class)
 			.isThrownBy(() -> connection.getMetaData().getTables(null, "NotNull", null, null));
-	}
-
-	@Test
-	void getAllTablesShouldErrorIfYouPassCatalog() throws SQLException {
-		var connection = newConnection();
-
-		assertThatExceptionOfType(SQLException.class)
-			.isThrownBy(() -> connection.getMetaData().getTables("NotNull", null, null, null))
-			.withMessage(
-					"general processing exception - Catalog 'NotNull' is not available in this Neo4j instance, please leave blank or specify the current database name");
-
-		assertThatExceptionOfType(SQLException.class)
-			.isThrownBy(() -> connection.getMetaData().getTables("NotNull", "public", null, null))
-			.withMessage(
-					"general processing exception - Catalog 'NotNull' is not available in this Neo4j instance, please leave blank or specify the current database name");
 	}
 
 	@Test

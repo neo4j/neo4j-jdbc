@@ -38,6 +38,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
@@ -47,6 +48,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
@@ -59,6 +61,7 @@ import org.neo4j.bolt.connection.BoltConnection;
 import org.neo4j.bolt.connection.ResponseHandler;
 import org.neo4j.bolt.connection.TransactionType;
 import org.neo4j.bolt.connection.exception.BoltException;
+import org.neo4j.bolt.connection.exception.BoltFailureException;
 import org.neo4j.bolt.connection.message.BeginMessage;
 import org.neo4j.bolt.connection.message.CommitMessage;
 import org.neo4j.bolt.connection.message.Message;
@@ -155,7 +158,7 @@ class ConnectionImplTests {
 		given(translator.translate(eq(sql), any(DatabaseMetaData.class))).willReturn(expectedNativeSql);
 		var connection = new ConnectionImpl(URI.create("jdbc:neo4j://localhost"), Authentication::none,
 				auth -> mock(BoltConnection.class), () -> List.of(translator), false, true, false, false,
-				new NoopBookmarkManagerImpl(), Map.of(), 23, "aBeautifulDatabase", null, List.of());
+				db -> new NoopBookmarkManagerImpl(), Map.of(), 23, "aBeautifulDatabase", null, List.of());
 
 		var nativeSQL = connection.nativeSQL(sql);
 
@@ -443,11 +446,123 @@ class ConnectionImplTests {
 	}
 
 	@Test
-	void changingCatalogIsNotSupported() {
-		var connection = makeConnection(mock(BoltConnection.class));
+	void shouldChangeCatalog() throws SQLException {
+		var boltConnection = mockBoltConnection();
+		given(boltConnection.write(anyList())).willReturn(CompletableFuture.completedStage(null));
+		given(boltConnection.writeAndFlush(any(), anyList(), any()))
+			.willAnswer((Answer<CompletableFuture<Void>>) invocation -> {
+				invocation.<ResponseHandler>getArgument(0).onRollbackSummary(mock(RollbackSummary.class));
+				invocation.<ResponseHandler>getArgument(0).onComplete();
+				return CompletableFuture.completedFuture(null);
+			});
+		var requestedBookmarkManagers = new ArrayList<String>();
+		var connection = makeConnection(boltConnection, List::of, database -> {
+			requestedBookmarkManagers.add(database);
+			return new NoopBookmarkManagerImpl();
+		});
 
-		assertThatExceptionOfType(SQLException.class).isThrownBy(() -> connection.setCatalog("someCatalog"))
-			.withMessage("Changing the catalog is not implemented");
+		connection.setCatalog("anotherDatabase");
+
+		assertThat(connection.getCatalog()).isEqualTo("anotherDatabase");
+		assertThat(connection.getDatabaseName()).isEqualTo("anotherDatabase");
+		assertThat(requestedBookmarkManagers).containsExactly("aBeautifulDatabase", "anotherDatabase");
+
+		connection.getTransaction(Map.of());
+
+		// The first BEGIN is the probe, which is rolled back, the second one the actual
+		// transaction
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<List<Message>> beginMessagesCaptor = ArgumentCaptor.forClass(List.class);
+		then(boltConnection).should(times(2)).write(beginMessagesCaptor.capture());
+		assertThat(beginMessagesCaptor.getAllValues()).hasSize(2)
+			.map(messages -> (BeginMessage) messages.get(0))
+			.allSatisfy(beginMessage -> assertThat(beginMessage.databaseName()).hasValue("anotherDatabase"));
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<List<Message>> finishMessagesCaptor = ArgumentCaptor.forClass(List.class);
+		then(boltConnection).should().writeAndFlush(any(), finishMessagesCaptor.capture(), any());
+		assertThat(finishMessagesCaptor.getValue()).singleElement().isInstanceOf(RollbackMessage.class);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "aBeautifulDatabase", "ABEAUTIFULDATABASE", " aBeautifulDatabase " })
+	void settingTheCurrentCatalogShouldBeNoop(String catalog) throws SQLException {
+		var boltConnection = mockBoltConnection();
+		var connection = makeConnection(boltConnection);
+
+		connection.setCatalog(catalog);
+
+		assertThat(connection.getCatalog()).isEqualTo("aBeautifulDatabase");
+		then(boltConnection).shouldHaveNoInteractions();
+	}
+
+	@ParameterizedTest
+	@NullAndEmptySource
+	@ValueSource(strings = { " ", "\t" })
+	void shouldRejectInvalidCatalogNames(String catalog) {
+		var boltConnection = mockBoltConnection();
+		var connection = makeConnection(boltConnection);
+
+		assertThatExceptionOfType(Neo4jException.class).isThrownBy(() -> connection.setCatalog(catalog))
+			.withMessageContaining("The catalog must not be null or blank");
+		then(boltConnection).shouldHaveNoInteractions();
+	}
+
+	@Test
+	void shouldKeepCatalogWhenTheDatabaseIsNotAvailable() throws SQLException {
+		var boltConnection = mockBoltConnection();
+		given(boltConnection.write(anyList())).willReturn(CompletableFuture.completedStage(null));
+		given(boltConnection.writeAndFlush(any(), anyList(), any()))
+			.willAnswer((Answer<CompletableFuture<Void>>) invocation -> {
+				invocation.<ResponseHandler>getArgument(0)
+					.onError(new BoltFailureException("Neo.ClientError.Database.DatabaseNotFound",
+							"Database does not exist. Database name: 'doesNotExist'.", "22N51",
+							"error: data exception - graph reference not found", Map.of(), null));
+				invocation.<ResponseHandler>getArgument(0).onComplete();
+				return CompletableFuture.completedFuture(null);
+			});
+		var connection = makeConnection(boltConnection);
+
+		assertThatExceptionOfType(SQLException.class).isThrownBy(() -> connection.setCatalog("doesNotExist"))
+			.withRootCauseInstanceOf(BoltFailureException.class);
+		assertThat(connection.getCatalog()).isEqualTo("aBeautifulDatabase");
+		assertThat(connection.isClosed()).isFalse();
+	}
+
+	@Test
+	void shouldNotChangeCatalogDuringUnfinishedTransaction() throws SQLException {
+		var boltConnection = mockBoltConnection();
+		given(boltConnection.write(anyList())).willReturn(CompletableFuture.completedStage(null));
+		var connection = makeConnection(boltConnection);
+		connection.setAutoCommit(false);
+		connection.getTransaction(Map.of());
+
+		assertThatExceptionOfType(Neo4jException.class).isThrownBy(() -> connection.setCatalog("anotherDatabase"))
+			.withMessageContaining("Changing the catalog during an unfinished transaction is not permitted");
+		assertThat(connection.getCatalog()).isEqualTo("aBeautifulDatabase");
+	}
+
+	@Test
+	void shouldNotChangeCatalogWhileAnAutoCommitTransactionIsOpen() throws SQLException {
+		var boltConnection = mockBoltConnection();
+		given(boltConnection.write(anyList())).willReturn(CompletableFuture.completedStage(null));
+		given(boltConnection.writeAndFlush(any(), anyList(), any()))
+			.willAnswer((Answer<CompletableFuture<Void>>) invocation -> {
+				invocation.<ResponseHandler>getArgument(0).onComplete();
+				return CompletableFuture.completedFuture(null);
+			});
+		var connection = makeConnection(boltConnection);
+		var transaction = connection.getTransaction(Map.of());
+
+		assertThatExceptionOfType(Neo4jException.class).isThrownBy(() -> connection.setCatalog("anotherDatabase"))
+			.withMessageContaining(
+					"Changing the catalog while a statement still has an open result set is not permitted");
+		assertThat(connection.getCatalog()).isEqualTo("aBeautifulDatabase");
+
+		// This is what closing the result set does for an auto-commit transaction
+		transaction.commit();
+		connection.setCatalog("anotherDatabase");
+
+		assertThat(connection.getCatalog()).isEqualTo("anotherDatabase");
 	}
 
 	@Test
@@ -866,10 +981,14 @@ class ConnectionImplTests {
 	}
 
 	ConnectionImpl makeConnection(BoltConnection boltConnection, Supplier<List<Translator>> translators) {
-		return new ConnectionImpl(URI.create("jdbc:neo4j://localhost"), Authentication::none, auth -> boltConnection,
-				translators, false, false, true, false, new NoopBookmarkManagerImpl(), Map.of(), 23,
-				"aBeautifulDatabase", null, List.of());
+		return makeConnection(boltConnection, translators, db -> new NoopBookmarkManagerImpl());
+	}
 
+	ConnectionImpl makeConnection(BoltConnection boltConnection, Supplier<List<Translator>> translators,
+			Function<String, BookmarkManager> bookmarkManagerProvider) {
+		return new ConnectionImpl(URI.create("jdbc:neo4j://localhost"), Authentication::none, auth -> boltConnection,
+				translators, false, false, true, false, bookmarkManagerProvider, Map.of(), 23, "aBeautifulDatabase",
+				null, List.of());
 	}
 
 	private static Stream<Arguments> getUnwrapArgs() {

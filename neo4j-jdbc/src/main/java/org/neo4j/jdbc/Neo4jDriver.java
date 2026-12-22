@@ -493,9 +493,8 @@ public final class Neo4jDriver implements Neo4jDriverExtensions {
 		var rewriteBatchedStatements = driverConfig.rewriteBatchedStatements;
 		var rewritePlaceholders = driverConfig.rewritePlaceholders;
 		var translatorFactory = driverConfig.rawConfig.get(PROPERTY_TRANSLATOR_FACTORY);
-		var bookmarkManager = this.bookmarkManagers.computeIfAbsent(
-				new BookmarkKey(driverConfig.host(), driverConfig.port(), driverConfig.database(),
-						driverConfig.useBookmarks()),
+		Function<String, BookmarkManager> bookmarkManagerProvider = database -> this.bookmarkManagers.computeIfAbsent(
+				new BookmarkKey(driverConfig.host(), driverConfig.port(), database, driverConfig.useBookmarks()),
 				k -> k.useBookmarks() ? new DefaultBookmarkManagerImpl() : new NoopBookmarkManagerImpl());
 
 		Supplier<List<TranslatorFactory>> translatorFactoriesSupplier;
@@ -525,8 +524,8 @@ public final class Neo4jDriver implements Neo4jDriverExtensions {
 					getSqlTranslatorSupplier(enableSqlTranslation, driverConfig.rawConfig(),
 							translatorFactoriesSupplier),
 					enableSqlTranslation, enableTranslationCaching, rewriteBatchedStatements, rewritePlaceholders,
-					bookmarkManager, this.transactionMetadata, driverConfig.relationshipSampleSize(), databaseName,
-					aborted -> {
+					bookmarkManagerProvider, this.transactionMetadata, driverConfig.relationshipSampleSize(),
+					databaseName, aborted -> {
 						var event = new ConnectionClosedEvent(targetUrl, aborted);
 						Events.notify(this.listeners, listener -> listener.onConnectionClosed(event));
 					}, connectionListeners);
@@ -1787,6 +1786,11 @@ public final class Neo4jDriver implements Neo4jDriverExtensions {
 	}
 
 	record BookmarkKey(String host, Integer port, String database, boolean useBookmarks) {
+
+		BookmarkKey {
+			// Database names are case-insensitive in Neo4j
+			database = (database != null) ? database.toLowerCase(Locale.ROOT) : null;
+		}
 
 		static BookmarkKey of(DriverConfig driverConfig) {
 			return new BookmarkKey(driverConfig.host(), driverConfig.port(), driverConfig.database(),

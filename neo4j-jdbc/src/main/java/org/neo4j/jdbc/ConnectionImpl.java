@@ -113,7 +113,7 @@ final class ConnectionImpl implements Neo4jConnection {
 
 	private final Lazy<BoltConnection> boltConnectionForMetaData;
 
-	private final Lazy<DatabaseMetaData> databaseMetadData;
+	private volatile Lazy<DatabaseMetaData> databaseMetadData;
 
 	private final Set<Reference<Statement>> trackedStatementReferences = new HashSet<>();
 
@@ -149,7 +149,9 @@ final class ConnectionImpl implements Neo4jConnection {
 
 	private final Cache<String, String> l2cache = Cache.getInstance(TRANSLATION_CACHE_SIZE);
 
-	private final BookmarkManager bookmarkManager;
+	private final Function<String, BookmarkManager> bookmarkManagerProvider;
+
+	private volatile BookmarkManager bookmarkManager;
 
 	private final AuthenticationManager authenticationManager;
 
@@ -157,7 +159,7 @@ final class ConnectionImpl implements Neo4jConnection {
 
 	private final int relationshipSampleSize;
 
-	private final String databaseName;
+	private volatile String databaseName;
 
 	private final AtomicBoolean resetNeeded = new AtomicBoolean(false);
 
@@ -181,9 +183,9 @@ final class ConnectionImpl implements Neo4jConnection {
 	ConnectionImpl(URI databaseUrl, Supplier<Authentication> authenticationSupplier,
 			Function<Authentication, BoltConnection> boltConnectionSupplier, Supplier<List<Translator>> translators,
 			boolean enableSQLTranslation, boolean enableTranslationCaching, boolean rewriteBatchedStatements,
-			boolean rewritePlaceholders, BookmarkManager bookmarkManager, Map<String, Object> transactionMetadata,
-			int relationshipSampleSize, String databaseName, Consumer<Boolean> onClose,
-			List<ConnectionListener> initialListeners) {
+			boolean rewritePlaceholders, Function<String, BookmarkManager> bookmarkManagerProvider,
+			Map<String, Object> transactionMetadata, int relationshipSampleSize, String databaseName,
+			Consumer<Boolean> onClose, List<ConnectionListener> initialListeners) {
 		Objects.requireNonNull(boltConnectionSupplier);
 
 		this.databaseUrl = Objects.requireNonNull(databaseUrl);
@@ -200,17 +202,22 @@ final class ConnectionImpl implements Neo4jConnection {
 		this.enableTranslationCaching = enableTranslationCaching;
 		this.rewriteBatchedStatements = rewriteBatchedStatements;
 		this.rewritePlaceholders = rewritePlaceholders;
-		this.bookmarkManager = Objects.requireNonNull(bookmarkManager);
+		this.bookmarkManagerProvider = Objects.requireNonNull(bookmarkManagerProvider);
 		this.transactionMetadata.putAll(Objects.requireNonNullElseGet(transactionMetadata, Map::of));
 		this.relationshipSampleSize = relationshipSampleSize;
 		this.databaseName = Objects.requireNonNull(databaseName);
-		this.databaseMetadData = Lazy.of(() -> {
-			var views = this.translators.resolve().stream().flatMap(t -> t.getViews().stream()).toList();
-			return new DatabaseMetadataImpl(this, this.enableSqlTranslation, this.relationshipSampleSize, views);
-		});
+		this.bookmarkManager = Objects.requireNonNull(this.bookmarkManagerProvider.apply(databaseName));
+		this.databaseMetadData = newDatabaseMetaData();
 		this.onClose = Objects.requireNonNullElse(onClose, aborted -> {
 		});
 		this.observationProvider = BoltConnectionObservations.NoopBoltObservationProvider.INSTANCE;
+	}
+
+	private Lazy<DatabaseMetaData> newDatabaseMetaData() {
+		return Lazy.of(() -> {
+			var views = this.translators.resolve().stream().flatMap(t -> t.getViews().stream()).toList();
+			return new DatabaseMetadataImpl(this, this.enableSqlTranslation, this.relationshipSampleSize, views);
+		});
 	}
 
 	void notifyStatementListeners(Class<? extends Statement> type) {
@@ -426,9 +433,38 @@ final class ConnectionImpl implements Neo4jConnection {
 	public void setCatalog(String catalog) throws SQLException {
 		LOGGER.log(Level.FINER, () -> "Setting catalog to `%s`".formatted(catalog));
 		assertIsOpen();
-		if (this.databaseName == null || !this.databaseName.equalsIgnoreCase(catalog)) {
-			throw new SQLFeatureNotSupportedException("Changing the catalog is not implemented");
+		if (catalog == null || catalog.isBlank()) {
+			throw new Neo4jException(withReason("The catalog must not be null or blank"));
 		}
+		var newDatabaseName = catalog.trim();
+		if (newDatabaseName.equalsIgnoreCase(this.databaseName)) {
+			return;
+		}
+		if (this.transaction != null && this.transaction.isOpen()) {
+			// An auto-commit transaction is only committed once the result set of its
+			// statement has been closed, it would otherwise finish on the previous
+			// database
+			throw new Neo4jException(withReason(this.transaction.isAutoCommit()
+					? "Changing the catalog while a statement still has an open result set is not permitted, close the result set first"
+					: "Changing the catalog during an unfinished transaction is not permitted"));
+		}
+
+		// Make sure the database exists and is accessible before switching to it. No
+		// bookmarks are required for this probe.
+		newMetadataTransaction(Map.of(), newDatabaseName, new NoopBookmarkManagerImpl()).rollback();
+
+		synchronized (this) {
+			this.databaseName = newDatabaseName;
+			this.bookmarkManager = Objects.requireNonNull(this.bookmarkManagerProvider.apply(newDatabaseName));
+			this.databaseMetadData = newDatabaseMetaData();
+			this.l2cache.flush();
+			synchronized (this.translators) {
+				if (this.translators.isResolved()) {
+					this.translators.resolve().forEach(Translator::flushCache);
+				}
+			}
+		}
+		LOGGER.log(Level.FINE, () -> "Changed catalog to `%s`".formatted(newDatabaseName));
 	}
 
 	@Override
@@ -919,14 +955,27 @@ final class ConnectionImpl implements Neo4jConnection {
 	 * never will.
 	 * @param additionalTransactionMetadata any additional metadata that should be
 	 * attached to the transaction
+	 * @param targetDatabase the database the transaction is run against, {@literal null}
+	 * for the current database
 	 * @return a transaction
 	 * @throws SQLException if {@link #getApp()} fails to retrieve client info
 	 */
-	Neo4jTransaction newMetadataTransaction(Map<String, Object> additionalTransactionMetadata) throws SQLException {
+	Neo4jTransaction newMetadataTransaction(Map<String, Object> additionalTransactionMetadata, String targetDatabase)
+			throws SQLException {
+		var currentDatabase = this.databaseName;
+		if (targetDatabase == null || targetDatabase.equalsIgnoreCase(currentDatabase)) {
+			return newMetadataTransaction(additionalTransactionMetadata, currentDatabase, this.bookmarkManager);
+		}
+		return newMetadataTransaction(additionalTransactionMetadata, targetDatabase,
+				this.bookmarkManagerProvider.apply(targetDatabase));
+	}
+
+	private Neo4jTransaction newMetadataTransaction(Map<String, Object> additionalTransactionMetadata,
+			String targetDatabaseName, BookmarkManager targetBookmarkManager) throws SQLException {
 		var combinedTransactionMetadata = getCombinedTransactionMetadata(additionalTransactionMetadata);
 		return new DefaultTransactionImpl(this.boltConnectionForMetaData.resolveThrowing(SQLException.class),
-				this.bookmarkManager, combinedTransactionMetadata, this::handleFatalException,
-				this.metaDataResetNeeded.getAndSet(false), this.autoCommit, getAccessMode(), null, this.databaseName,
+				targetBookmarkManager, combinedTransactionMetadata, this::handleFatalException,
+				this.metaDataResetNeeded.getAndSet(false), this.autoCommit, getAccessMode(), null, targetDatabaseName,
 				state -> this.metaDataResetNeeded.compareAndSet(false,
 						EnumSet.of(State.FAILED, State.OPEN_FAILED).contains(state)),
 				this.authenticationManager.getOrRefresh(), () -> this.observationProvider);
