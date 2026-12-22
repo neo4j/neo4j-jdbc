@@ -1,3 +1,59 @@
+# 6.16.0
+
+## 🔄️ Refactorings
+- fefba45 refactor: Generate Cypher 5 and Cypher 25 parsers for the Spark cleaner from Neo4j's ANTLR grammars.
+
+## 📝 Documentation
+- b02aa09 docs: Update local changelog.
+
+## 🧹 Housekeeping
+- 6ab8fa6 Update dependencies.
+- fcddd89 Bump com.github.siom79.japicmp:japicmp-maven-plugin (#1561)
+- e88ecc3 Bump org.apache.maven:apache-maven from 3.10.0 to 3.10.2 (#1562)
+- 1bd88cb Bump org.codehaus.mojo:exec-maven-plugin (#1563)
+- 33d99e8 Bump spring-boot.version from 4.1.2 to 4.2.0 (#1564)
+- a6dccb7 build(deps-dev): Bump com.github.dasniko:testcontainers-keycloak (#1565)
+- a753a8b Bump com.puppycrawl.tools:checkstyle from 14.4.0 to 14.5.0 (#1566)
+- d6938a6 Bump io.micrometer:micrometer-bom from 1.17.2 to 1.18.0 (#1567)
+- d80ce68 Bump org.keycloak:keycloak-authz-client (#1568)
+- dfe392c Bump org.sonarsource.scanner.maven:sonar-maven-plugin (#1569)
+- 9c99394 Bump org.jooq:jooq from 3.19.39 to 3.19.40 (#1570)
+- f179770 Bump org.codehaus.mojo:flatten-maven-plugin (#1553)
+- e496788 build(deps-dev): Bump org.duckdb:duckdb_jdbc from 2.0.0.1 to 2.0.1.0 (#1551)
+- d636581 Bump io.micrometer:micrometer-tracing-bom (#1552)
+- 4cdae38 Bump org.codehaus.mojo:exec-maven-plugin (#1554)
+- 4878801 Bump org.hibernate.orm:hibernate-platform (#1555)
+- 957f46b build(deps-dev): Bump org.openapitools:openapi-generator-maven-plugin (#1556)
+- 8b25a70 Bump com.fasterxml.jackson:jackson-bom (#1557)
+- c11ee8c Bump quarkus.platform.version from 3.40.1.2 to 4.0.1 (#1558)
+- de787aa build(deps-dev): Bump org.codehaus.mojo:versions-maven-plugin (#1559)
+- 853c032 Bump org.mockito:mockito-bom from 5.24.0 to 5.25.0 (#1560)
+- b19921f Bump org.neo4j:neo4j-cypher-dsl-bom to 2025.4.0
+- ba4dee3 Bump com.puppycrawl.tools:checkstyle from 14.3.0 to 14.4.0 (#1542)
+- 810b8d5 Bump io.netty:netty-bom from 4.1.139.Final to 4.1.141.Final (#1543)
+- 335eb0f Bump com.github.siom79.japicmp:japicmp-maven-plugin (#1541)
+- 414626b build(deps-dev): Bump org.openapitools:openapi-generator-maven-plugin (#1544)
+- 426863f build(deps-dev): Bump org.duckdb:duckdb_jdbc from 2.0.0.0 to 2.0.0.1 (#1545)
+- 139c745 Bump org.jreleaser:jreleaser-maven-plugin (#1546)
+- 9116bfc Bump org.apache.commons:commons-lang3 from 3.21.0 to 3.22.0 (#1547)
+- 38a51b4 Bump quarkus.platform.version from 3.40.1.1 to 3.40.1.2 (#1548)
+- 5eb4d90 Bump io.takari.maven:maven-timeline from 2.1.0 to 2.2.0 (#1549)
+- c78e4eb Bump org.codehaus.mojo:build-helper-maven-plugin (#1550)
+- 0c78adb Bump org.apache.maven.plugins:maven-enforcer-plugin (#1532)
+- c3f7280 Bump io.micrometer:micrometer-tracing-bom (#1536)
+- 5b67cbc Bump org.jacoco:jacoco-maven-plugin from 0.8.15 to 0.8.16 (#1533)
+- 258aa12 Bump spring-boot.version from 4.1.1 to 4.1.2 (#1534)
+- 76e042f Bump org.apache.maven.plugins:maven-surefire-plugin (#1535)
+- b94c585 Bump org.openapitools:jackson-databind-nullable (#1537)
+- 5304345 Bump org.hibernate.orm:hibernate-platform (#1538)
+- 077a916 Bump org.apache.maven.plugins:maven-failsafe-plugin (#1539)
+- 40eeb1a Bump io.micrometer:micrometer-bom from 1.17.1 to 1.17.2 (#1540)
+
+## 🛠 Build
+- 5e793fa test: Configure the cluster used by `ClusterIT` without a mounted configuration file.
+- fb53aa8 build: Configure timeline view.
+
+
 # 6.15.2
 
 Welcome @beikov as new contributor.
