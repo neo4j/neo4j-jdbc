@@ -528,7 +528,7 @@ table.CodeRay td.code{padding:0 0 0 .75em}
 <div id="header">
 <h1>Neo4j JDBC Driver</h1>
 <div class="details">
-<span id="revdate">2026-12-21T16:04:57Z</span>
+<span id="revdate">2026-12-22T08:37:44Z</span>
 </div>
 <div id="toc" class="toc2">
 <div id="toctitle">Table of Contents</div>
@@ -2835,8 +2835,62 @@ Write a custom authentication supplier only for other authentication needs.
 </blockquote>
 </div>
 <div class="paragraph">
-<p>This driver only supports a single catalog, which is equal to the Neo4j database to which the driver is connected to.
-Filtering on a catalog pattern is not supported in metadata queries, all values except literal <code>null</code>, the empty or blank string or the name of the current database will lead to an exception.</p>
+<p>The catalog of a connection is the Neo4j database it currently targets.
+Initially, this is the database from the JDBC URL (or <code>neo4j</code> if the URL doesn&#8217;t name one).
+<code>Connection#setCatalog(String)</code> switches the connection to another database without reconnecting:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>The driver checks right away that the database exists and is accessible. If it is not, an exception is thrown and the connection stays on its current database.</p>
+</li>
+<li>
+<p>The catalog can&#8217;t be changed while a transaction is open:</p>
+<div class="ulist">
+<ul>
+<li>
+<p>With auto-commit disabled, commit or roll back first.</p>
+</li>
+<li>
+<p>With auto-commit enabled, a statement&#8217;s transaction is only committed once its result set is closed. Close all result sets (or their statements) first. <code>executeUpdate</code> commits right away; a plain <code>execute</code> does not.</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p>Bookmarks are tracked per database. Cached metadata and cached SQL to Cypher translations are discarded on a switch.</p>
+</li>
+<li>
+<p><code>getMetaData().getURL()</code> keeps returning the URL the connection was opened with.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Connection pools that restore the initial catalog when a connection is returned (HikariCP does this, for example) work with this.</p>
+</div>
+<div class="paragraph">
+<p><code>DatabaseMetaData#getCatalogs()</code> lists all databases visible to the current user.
+The metadata methods taking a catalog argument (<code>getTables</code>, <code>getColumns</code>, <code>getPrimaryKeys</code>, <code>getIndexInfo</code> and so on) work with any of these catalogs, without changing the catalog of the connection.
+This is what tools like DBeaver rely on when they show all databases in their navigator:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Literal <code>null</code>, the empty or blank string and the name of the current database refer to the current catalog. Filtering on a catalog pattern is not supported.</p>
+</li>
+<li>
+<p>Catalog names are case-insensitive, <code>TABLE_CAT</code> and similar columns report them as stored in Neo4j.</p>
+</li>
+<li>
+<p>A catalog that is not listed by <code>getCatalogs()</code> leads to an exception.</p>
+</li>
+<li>
+<p>Cypher-backed views are only reported for the current catalog.</p>
+</li>
+<li>
+<p>Against a virtual graph, metadata is only available for the current catalog.</p>
+</li>
+</ul>
 </div>
 <div class="paragraph">
 <p>The same standard defines schemas as follows:</p>
@@ -2863,6 +2917,7 @@ of the schema.</p>
 </div>
 <div class="paragraph">
 <p>We report the literal name <code>public</code> as schema for any result component of a metadata result set.
+Each catalog has exactly this one schema: <code>DatabaseMetaData#getSchemas()</code> (and <code>getSchemas(null, …)</code>) returns <code>public</code> once for every catalog, ordered by catalog name.
 We support querying for objects in any schema, however only literal <code>null</code> or <code>public</code> will potentially produce a result.</p>
 </div>
 <div class="paragraph">
@@ -2873,7 +2928,7 @@ We support querying for objects in any schema, however only literal <code>null</
 <div class="ulist">
 <ul>
 <li>
-<p>Catalog: Always equals to the current database; filtering on anything else except an empty string will error.</p>
+<p>Catalog: Equals a Neo4j database. The current one can be changed with <code>Connection#setCatalog(String)</code>, metadata is available for all databases listed by <code>getCatalogs()</code>.</p>
 </li>
 <li>
 <p>Schema: Always <code>public</code>; filtering on <code>public</code> and literal <code>null</code> will yield result, anything else won&#8217;t.</p>
@@ -6802,7 +6857,7 @@ For more information, see <a href="#s2c_star_selects">Star-Selects</a>.</p>
 </div>
 <div id="footer">
 <div id="footer-text">
-Last updated 2026-12-21 16:05:06 UTC
+Last updated 2026-12-22 08:37:52 UTC
 </div>
 </div>
 </body>
