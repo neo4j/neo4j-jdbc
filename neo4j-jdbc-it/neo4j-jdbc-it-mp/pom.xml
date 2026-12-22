@@ -71,7 +71,7 @@
 								</env>
 								<wait>
 									<log>HTTP enabled on</log>
-									<time>20000</time>
+									<time>120000</time>
 								</wait>
 								<ports>
 									<port>+neo4j-ip:it-database-port:7687</port>
